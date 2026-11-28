@@ -1,0 +1,49 @@
+# Notes-to-HTML Domain Glossary
+
+Canonical vocabulary for transforming class notes, whiteboard pictures, and professor PDFs into offline, mobile-first interactive HTML study documents.
+
+## Language
+
+**Source Material**:
+Raw inputs supplied for a conversion run, such as whiteboard photographs, handwritten student notes, or professor lecture PDFs and slides.
+_Avoid_: Raw dump, attachments
+
+**Session Scope**:
+The explicit lecture, chapter, or page range declared for a single conversion run; topics outside this boundary are excluded.
+_Avoid_: Full syllabus, unfiltered notes
+
+**Lecture Notes**:
+A single-scroll interactive HTML study document covering one lecture session, optionally paired with an editable Markdown source.
+_Avoid_: Raw transcript, session dump
+
+**Exam Study Guide**:
+A multi-tab interactive HTML preparation document organized into a Conceptual Summary, Formula Cheat Sheet, and Practice Bank.
+_Avoid_: Mega-doc, plain summary
+
+**Formula Cheat Sheet**:
+A high-density reference section grouping constants, unit prefixes, core laws, and comparison tables for rapid exam lookup.
+_Avoid_: Formula appendix, equation dump
+
+**Editorial Expansion**:
+Reorganizing source material logically, filling skipped derivation steps, and silently correcting minor board arithmetic slips while explaining why each step holds.
+_Avoid_: Blind transcription, silent fabrication
+
+**Missing Context Marker**:
+An explicit placeholder inserted whenever source photographs or notes omit part of a problem statement, preventing invented exam prompts.
+_Avoid_: Guessed prompt, silent omission
+
+**Relation-First Reflow**:
+Reflowing overflowing equations cleanly after relational operators before falling back to binary operators only when an indivisible segment still exceeds viewport width.
+_Avoid_: Horizontal scrolling, arbitrary line breaks
+
+**Readability Floor**:
+The strict minimum display scale below which math expressions, exponents, and subscripts are never shrunk on narrow screens.
+_Avoid_: Shrink-to-fit, micro-scaling
+
+**Self-Quiz Recall Tracker**:
+An interactive recall workflow where solutions start hidden and the learner marks each item as mastered or needing review against a live score counter.
+_Avoid_: Static answer key
+
+**Session Mini-Grill**:
+A bounded 1–3 round alignment interview run at the start of a skill invocation to confirm Session Scope, language, mode, and optional interactive features.
+_Avoid_: Blind generation
