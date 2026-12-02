@@ -1,34 +1,55 @@
-# HTML Fragment Contract
+# HTML Fragment Authoring Contract
 
-Author only the inner `<main>` content HTML fragment; `scripts/build_html.py` wraps it with Vazirmatn, KaTeX, CSS, and the reflow JS engine.
+Author a **Content Fragment** (the inner `<main>` HTML plus optional scoped `<style>` and offline `<script>` blocks). `scripts/build_html.py` assembles it into the self-contained **Study Shell** (bundled Vazirmatn + KaTeX fonts, logical CSS, dark-mode tokens, header controls, and the **Study Engine** runtime).
 
-## 1. Mode Containers
+This contract is organized into three tiers:
+- **Tier 1 — Hard Invariants:** Mandatory for every document; enforced by the blocking verification gate (`scripts/verify_html.py` exits non-zero).
+- **Tier 2 — Starter Patterns:** Ready-to-use default recipes and tokens that keep standard notes clean and consistent; supported by non-blocking advisory lint warnings.
+- **Tier 3 — Creative Extensions:** First-class extension seams for scoped CSS, interactive offline widgets, custom tabs, and bespoke domain visuals.
 
-- **`--mode guide` (Exam Study Guide):** Wrap content in three tab panels:
+---
+
+## Tier 1: Hard Invariants (Blocking Gate)
+
+Every document must satisfy these invariants:
+
+1. **100% Offline Self-Containment:** Never auto-load external network resources (`<script src="http...">`, `<link rel="stylesheet" href="http...">`, `<img src="http...">`, `<iframe src="http...">`, `<source srcset="http...">`, CSS `@import`, or CSS `url(https://...)`). Clickable `<a href="https://...">` links, `<link rel="canonical"|"license">`, inline `data:` URIs, and URLs inside `<script>` string literals are allowed.
+2. **Valid KaTeX Syntax for All Math Present:** Wrap equations and mathematical expressions in `<span class="tex">...</span>` (inline) or `<div class="formula-block tex-block">...</div>` (display). All KaTeX expressions must parse cleanly under `throwOnError: true`. For math-free conceptual or humanities **Lecture Notes**, do not invent fake equations—`verify_html.py` emits only an advisory notice.
+3. **Strict RTL/LTR Separation in Math:** Keep `.tex` and `.tex-block` strictly ASCII/LaTeX-only (`direction: ltr`). Place Persian/Arabic prose outside math containers, and always escape `<` and `>` inside math spans as `&lt;` and `&gt;` (e.g., `<span class="tex">P(Z &lt; 1.65) = 0.9505</span>`).
+4. **Valid Inline SVG XML & `viewBox`:** Every inline `<svg>` must be well-formed XML and declare a finite, positive `viewBox="x y width height"` (no units like `px`; width and height must be `> 0`). Any nested `<svg>` that declares a `viewBox` must also use valid finite positive values.
+5. **Zero Stray Control Characters:** No stray ASCII control characters (code `< 32` other than `\n`, `\r`, `\t`), such as `\x0c` from unescaped `\frac` in string literals.
+
+---
+
+## Tier 2: Starter Patterns (Recommended Defaults & Advisory Lint)
+
+Use these patterns by default for clean, readable, mobile-first notes. Deviating intentionally is allowed; `scripts/verify_html.py` reports deviations as non-blocking advisory warnings (exit `0`) unless `--strict` is passed.
+
+### 1. Mode Containers
+
+- **`--mode guide` (Exam Study Guide):** Wrap content in top-level `.tab-panel` sections. Default three-tab layout:
   - `<section id="tab-summary" class="tab-panel active">...</section>`
   - `<section id="tab-cheat" class="tab-panel">...</section>`
   - `<section id="tab-qa" class="tab-panel">...</section>`
-- **`--mode notes` (Lecture Notes):** Write `.card` sections directly inside the fragment (no `.tab-panel` wrappers).
+- **`--mode notes` (Lecture Notes):** Write `.card` sections directly in the fragment (no `.tab-panel` wrappers).
 
-## 2. Math Markup & Hygiene
+### 2. Math Legibility & Prose Hygiene
 
-- **Inline math:** `<span class="tex">P(Z &lt; 1.65) = 0.9505</span>`
-- **Display/formula block:**
+- **Display formula block:**
   ```html
   <div class="formula-block tex-block">
     Z_1 = \dfrac{X_1 - \mu_1}{\sigma_1} = \dfrac{13 - 12}{2} = 0.5
   </div>
   ```
-- **Always escape `<` and `>`** inside `.tex` / `.tex-block` as `&lt;` and `&gt;`.
-- **Keep KaTeX strictly ASCII/LaTeX-only:** place Persian words outside `.tex` / `.tex-block`.
-- **Never end a Persian sentence on a bare `.tex` + period:** write `... برابر <span class="tex">...</span> است.` or move into `.formula-block`.
-- **Use `\dfrac` and `\exp\!\left(...\right)`** instead of `\frac` inside `e^{...}` superscripts. Whenever `\exp` is used, include a clarifying note right beside it:
+- **Avoid raw Unicode math hacks in prose:** Prefer `<span class="tex">10^{-19}</span>` over `10⁻¹⁹` or `½` in body prose (code, `<pre>`, `<script>`, `<style>`, and `<svg>` labels are ignored).
+- **Persian sentence endings:** End Persian sentences on a Persian word or verb (`... برابر <span class="tex">0.5</span> است.`) rather than a bare `.tex` + period, or move the equation into `.formula-block`.
+- **Legible fractions & nested exponents:** Prefer `\dfrac` over `\frac`, and `\exp\!\left(...\right)` instead of nested fractions inside `e^{...}`. When `\exp` is used, include a nearby clarifying note explaining that $\exp(u) = e^u$ (natural prose or `.exp-note`):
   - Persian: `<p class="exp-note">نکته: نماد <span class="tex">\exp(u)</span> دقیقاً همان <span class="tex">e^u</span> است و برای خوانایی توان در موبایل استفاده شده است.</p>`
   - English: `<p class="exp-note">Note: <span class="tex">\exp(u)</span> is the same as <span class="tex">e^u</span>, written this way so nested exponents stay legible on mobile.</p>`
 
-## 3. Core Components
+### 3. Core Layout Components
 
-- **TOC & numbered section cards:** Number major sections sequentially (`۱.` / `1.`) and match them in `.toc-links`; number worked examples sequentially too (`مثال ۱:` / `Example 1:`):
+- **TOC & sequentially numbered section cards:** Number major sections sequentially (`۱.` / `1.`) and match them in `.toc-links`; number worked examples sequentially too (`مثال ۱:` / `Example 1:`):
   ```html
   <nav class="toc">
     <div class="toc-title">فهرست سریع مباحث</div>
@@ -45,8 +66,8 @@ Author only the inner `<main>` content HTML fragment; `scripts/build_html.py` wr
   </article>
   ```
 - **Callout boxes:** `.def-box` (definitions), `.note-box` (professor notes / exam emphasis), `.tip-box` (tricks/shortcuts), `.trap-box` (common exam mistakes).
-- **Source photo citation:** Use a single compact grouped tag such as `<span class="source-tag">IMG_1011–1040</span>` (or `اسلاید ۵ تا ۹` / `Pages 5–9`) in `.card-header` or one inline row instead of stacking raw filenames.
-- **Cheat sheet grid & rows:**
+- **Source citation tag:** Use one compact grouped tag such as `<span class="source-tag">IMG_1011–1040</span>` (or `اسلاید ۵ تا ۹` / `Pages 5–9`) in `.card-header` or one inline row.
+- **Formula Cheat Sheet grid:**
   ```html
   <div class="cheat-grid">
     <div class="cheat-card teal searchable">
@@ -59,9 +80,17 @@ Author only the inner `<main>` content HTML fragment; `scripts/build_html.py` wr
   </div>
   ```
 - **Responsive card-tables (`<= 640px`):** Add `class="resp-table"` on `<table>` and `data-label="Column Header"` on every `<td>` (`<td class="nowrap-cell" data-label="...">` for short row labels).
-- **Theme-adaptive inline SVGs:** Wrap `<svg viewBox="0 0 ...">` inside `<div class="circuit-box">` and style every `fill`/`stroke` with `currentColor` or theme CSS vars (`--muted`, `--primary`, `--accent`, `--warn`, `--danger`, `--purple`, `--surface-2`, `--border`, and `-soft` fills)—no hardcoded hex/rgb/named colors. Set explicit `text-anchor`, use `direction="rtl"` on Persian `<text>` and `direction="ltr"` on math-only `<text>`, leave generous padding so labels clear lines and box edges, and omit the SVG when a diagram is too dense to lay out cleanly.
 
-## 4. Practice, Collapsible Solutions & Self-Quiz Tracker
+### 4. Diagrams & Theme CSS Tokens
+
+- **Container & responsiveness:** Wrap inline `<svg viewBox="...">` in `<div class="diagram-box">` (`.circuit-box` is supported as a legacy alias). Any `<svg>` inside `<main>` is responsive by default (`max-width: 100%; height: auto;`) and inherits `currentColor` for text fills.
+- **Theme CSS variables (canonical palette):** Defined on `:root` and switched under `@media not print { html[data-theme="dark"] }` so printing stays on clean light surfaces:
+  - Surfaces & borders: `--bg`, `--surface`, `--surface-2`, `--border`, `--diagram-bg`, `--diagram-border`, `--formula-bg`, `--formula-fg`, `--ans-bg`, `--stripe`
+  - Text & accents: `--text`, `--heading`, `--muted`, `--primary`, `--primary-soft`, `--accent`, `--accent-soft`, `--warn`, `--warn-soft`, `--danger`, `--danger-soft`, `--purple`, `--purple-soft`
+- **Dark-mode contrast:** Prefer `currentColor` or the theme variables above by default so diagrams stay legible in both light and dark modes. Static near-black (`#000`, `#0f172a`, `black`) or near-white (`#fff`, `#f8fafc`, `white`) SVG fills/strokes trigger an advisory dark-mode contrast warning.
+- **SVG text direction:** Set explicit `text-anchor` and use `direction="rtl"` (or omit `direction` on RTL pages) for Persian `<text>` labels, and `direction="ltr"` for math-only labels or `<tspan>` runs. Using `direction="ltr"` on visible Persian SVG text triggers an advisory warning.
+
+### 5. Practice, Collapsible Solutions & Self-Quiz Recall Tracker
 
 - **Toolbar (`#tab-qa`):**
   ```html
@@ -79,7 +108,7 @@ Author only the inner `<main>` content HTML fragment; `scripts/build_html.py` wr
     </div>
   </div>
   ```
-- **Q&A / Self-Quiz item:**
+- **Q&A / Self-Quiz item:** (`data-show-label` and `data-hide-label` are optional; the runtime falls back to localized Persian/English labels based on `<html lang>`.)
   ```html
   <div class="qa-section" data-qtype="calc">
     <div class="qa-item searchable">
@@ -109,3 +138,42 @@ Author only the inner `<main>` content HTML fragment; `scripts/build_html.py` wr
   </div>
   ```
 - **Flashcard item:** `.flashcard.searchable` containing `.flashcard-front`, `.flashcard-back.ans-hidden`, and `.quiz-actions`.
+
+---
+
+## Tier 3: Creative Extensions (Encouraged for Capable Models)
+
+When the **Source Material** benefits from custom layouts, interactive simulations, domain-authentic visuals, or extra tabs, extend the **Study Shell** directly through these supported seams:
+
+### 1. Scoped Fragment `<style>` Blocks
+
+- Any `<style>` block outside `<svg>` and `<template>` is automatically hoisted into `<head>` *after* the base shell stylesheet, preserving original order and attributes (`id`, `media`).
+- SVG-local `<style>` blocks and `<template>` contents remain untouched in place.
+- Wrap dark-mode overrides in `@media not print { html[data-theme="dark"] ... }` so printed output stays clean on white paper.
+
+### 2. Offline Interactive `<script>` Widgets & `window.StudyEngine`
+
+- Executable `<script>` blocks (omitted `type` or JS MIME type) are automatically relocated to the end of `<body>` *after* bundled KaTeX and `study-engine.js`, preserving order. Non-executable data blocks (e.g., `<script type="application/json" id="widget-data">`) remain inside `<main>`.
+- Interactive widgets (calculators, live sliders, animated SVGs, `<canvas>` plots) can call the frozen `window.StudyEngine` API:
+  - `StudyEngine.renderMath(root?, { reflow?: boolean })` — renders `.tex` and `.tex-block` elements within `root` (defaults to `document`), automatically re-rendering updated text content and optionally triggering reflow (`reflow: false` by default; pass `{ reflow: true }` to opt in).
+  - `StudyEngine.reflowMath(root?)` — runs **Relation-First Reflow** across `.tex` and `.tex-block` elements in `root` using each element's nearest non-inline container. Reflow steps through: Stage A (`1.05em` → `0.92em` **Readability Floor**) → Stage B (`.allow-bin-break` on overflowing segments) → Stage C emergency floor (`0.88em` → `0.82em`) → Stage D (`.math-overflow-x` styled scrollbar with edge fade, applied only if an indivisible expression such as a wide matrix still overflows at `0.82em`).
+  - `StudyEngine.getTheme()` — returns `'light'` or `'dark'`.
+  - `StudyEngine.setTheme(theme)` / `StudyEngine.toggleTheme()` — switches theme and dispatches `study-theme-change` on `document` with `event.detail = { theme }` whenever the theme changes (useful for redrawing `<canvas>` plots or theme-reactive widgets).
+
+### 3. Custom Exam Study Guide Tabs
+
+- In `--mode guide`, the bundler automatically generates header tab buttons from top-level `<section id="tab-<key>" class="tab-panel">` elements in fragment order:
+  - Label precedence: `data-tab-label="..."` → built-in localized label (`summary`, `cheat`, `qa`) → humanized `<key>` (e.g., `deep_dive` → `Deep Dive`).
+  - Example fourth tab: `<section id="tab-sim" class="tab-panel" data-tab-label="4. Interactive Lab">...</section>`.
+  - If no top-level `.tab-panel[id^="tab-"]` exists, the bundler falls back to the default three tabs.
+- Header tab switching is strictly scoped to `header .tab-btn[data-tab]` and matching `#tab-<key>` panels, so nested custom `.tab-btn`/`.tab-panel` widgets inside content never interfere with top-level navigation.
+
+### 4. Domain-Authentic Visuals & Modern CSS Colors
+
+- Domain-authentic palettes (resistor color codes, optics spectra, heatmaps, anatomical diagrams) and modern CSS/SVG2 color features (`color-mix()`, `light-dark()`, `var(--x, fallback)`, `context-stroke`, `context-fill`, gradients, translucent overlays) are first-class and pass verification cleanly without warnings.
+- Combine inline `<svg>`, `<canvas>`, CSS Grid/Flexbox layouts, or custom cards freely as long as Tier 1 invariants hold and dark-mode/print readability stays intact.
+
+### 5. Language & Direction (`--lang`, `--dir`)
+
+- `scripts/build_html.py` accepts any valid BCP-47 language tag (`fa`, `fa-IR`, `en`, `de`, `ar`, etc.).
+- `--dir` defaults to `auto` (selects `rtl` for `fa`, `ar`, `he`, `ur`, `ps`, `sd`, `yi`; `ltr` otherwise) and can be explicitly overridden with `--dir rtl` or `--dir ltr`. Built-in UI chrome uses Persian for `fa*` and falls back to English for other languages.

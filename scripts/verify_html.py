@@ -593,7 +593,7 @@ def verify_svgs(body: str) -> tuple[list[str], list[str]]:
             extra = f" (+{len(bad_colors) - 4} more)" if len(bad_colors) > 4 else ""
             warnings.append(
                 f"SVG #{idx}: dark-mode contrast trap color(s) {sample}{extra}; "
-                "prefer currentColor or theme CSS vars (e.g. var(--primary), var(--surface-2)) "
+                "prefer currentColor or theme CSS vars (see references/html-contract.md) "
                 "for light/dark readability."
             )
 

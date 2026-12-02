@@ -1,17 +1,17 @@
 # notes-to-html
 
-An agent skill and offline bundler for converting class notes, whiteboard pictures, and professor PDFs into **100% self-contained, mobile-first KaTeX HTML** study guides and lecture notes (Persian RTL or English LTR).
+An agent skill and offline bundler for converting class notes, whiteboard pictures, and professor PDFs into **100% self-contained, mobile-first KaTeX HTML** study guides and lecture notes (Persian RTL, English LTR, or any BCP-47 language).
 
 ## Features
 
 - **100% Offline Single-File Output:** Embeds variable-weight **Vazirmatn** (`.woff2`) and **KaTeX 0.19.1** CSS, JS, and 20 math `.woff2` fonts directly as Base64 data URIs—no external CDNs or relative asset folders.
-- **Two Output Modes:**
-  - `guide`: Multi-tab **Exam Study Guide** (Summary, Formula Cheat Sheet, Practice & Self-Quiz) with live search.
+- **Two Output Modes & Extensible Tabs:**
+  - `guide`: Multi-tab **Exam Study Guide** (default: Summary, Formula Cheat Sheet, Practice & Self-Quiz; automatically derives custom tabs from top-level `.tab-panel[id^="tab-"]` sections) with live search.
   - `notes`: Single-scroll **Lecture Notes** with collapsible `<details class="solution">` blocks.
-- **Relation-First Mobile Math Reflow:** Renders block math with `displayMode: false` + `\displaystyle`, groups tokens at relational operators (`=`, `\implies`, `\to`, `<`, `>`), gently scales down only when needed (hard `0.92em` readability floor), and falls back to `+`/`-` wrapping only on segments that still exceed viewport width—eliminating horizontal scrolling on narrow phone screens.
-- **Legible Powers & Fractions:** Uses `\dfrac` and `\exp\!\left(...\right)` (paired with an automatic $\exp(u) = e^u$ clarity note check) plus minimum `.reset-size6` exponent/subscript scale floors (`0.78em` / `0.70em`).
-- **Interactive & Print-Ready:** Collapsible solutions, self-quiz/flashcard recall tracker, light/dark theme toggle, responsive mobile card-tables (`table.resp-table`), inline SVGs, and auto-expanded `@media print` styling.
-- **Two-Tier Build & Verification Gate:** Blocking hard invariants (offline self-containment, stray control chars, HTML math escaping, RTL/LTR math boundaries, Node.js KaTeX syntax validation with `throwOnError: true`, and SVG XML/`viewBox`) paired with non-blocking advisory lint warnings (KaTeX strict notices, math-free notice, `\exp` clarity note, prose Unicode math hacks, and SVG theme/layout hints), promotable to errors on demand via `--strict`.
+- **Relation-First Mobile Math Reflow:** Renders block math with `displayMode: false` + `\displaystyle`, groups tokens at relational operators (`=`, `\implies`, `\to`, `<`, `>`), scales down gently to the `0.92em` **Readability Floor**, enables `+`/`-` wrapping on overflowing segments, and falls back to an emergency floor (`0.82em`) and styled horizontal scroll only for truly indivisible wide expressions (such as large matrices).
+- **Extensible Study Shell & Runtime API:** Automatically hoists fragment `<style>` blocks into `<head>` after base shell CSS, relocates executable `<script>` blocks after KaTeX and `study-engine.js`, and exposes a frozen `window.StudyEngine` API (`renderMath`, `reflowMath`, `getTheme`, `setTheme`, `toggleTheme`) plus `study-theme-change` events for interactive offline widgets.
+- **Tiered Authoring Contract:** Separates mandatory **Tier 1 Hard Invariants**, recommended **Tier 2 Starter Patterns** (including `.diagram-box` / `.circuit-box`, responsive card-tables, and the **Self-Quiz Recall Tracker**), and **Tier 3 Creative Extensions** in [references/html-contract.md](references/html-contract.md).
+- **Two-Tier Build & Verification Gate:** Blocking hard invariants (offline self-containment, stray control chars, HTML math escaping, RTL/LTR math boundaries, Node.js KaTeX syntax validation with `throwOnError: true`, and HTML-aware SVG XML/`viewBox`) paired with non-blocking advisory lint warnings (KaTeX strict notices, math-free notice, `\exp` clarity note, prose Unicode math hacks, and SVG dark-mode contrast / Persian RTL hints), promotable to errors on demand via `--strict`.
 
 ## Repository Structure
 
@@ -19,14 +19,16 @@ An agent skill and offline bundler for converting class notes, whiteboard pictur
 .
 ├── SKILL.md                  # Agent skill entrypoint (mini-grill + workflow)
 ├── assets/                   # Offline bundled KaTeX, Vazirmatn WOFF2, shell CSS/JS
-├── references/               # HTML fragment authoring contract
+├── references/
+│   └── html-contract.md      # Tiered authoring contract (Tier 1 / 2 / 3)
 ├── scripts/
 │   ├── build_html.py         # Single-file offline HTML bundler
-│   └── verify_html.py        # Self-containment + strict KaTeX validator
+│   └── verify_html.py        # Two-tier offline HTML & structural SVG verifier
 ├── tests/
-│   └── test_skill.py         # Positive and negative automated smoke tests
+│   ├── dom_harness.js        # Zero-dependency Node DOM runtime test harness
+│   └── test_skill.py         # Interface-anchored automated test suite
 ├── docs/
-│   ├── adr/                  # Architecture decision records
+│   ├── adr/                  # Architecture decision records (ADR-0001..0005)
 │   └── agents/               # Repo agent conventions
 ├── AGENTS.md
 ├── GLOSSARY.md
@@ -57,6 +59,7 @@ python3 scripts/build_html.py \
   --title "عنوان درس" \
   --subtitle "فصل ۱ تا ۳" \
   --lang fa \
+  --dir auto \
   --mode guide
 
 python3 scripts/verify_html.py study-guide.html
