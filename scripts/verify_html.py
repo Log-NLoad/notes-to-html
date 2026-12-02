@@ -2,10 +2,12 @@
 """Verify self-contained offline KaTeX HTML notes for integrity, strict LaTeX, and mobile rules."""
 
 import argparse
+import colorsys
 from dataclasses import dataclass
 import html
 from html.entities import html5 as HTML5_ENTITIES
 import json
+import math
 import re
 import subprocess
 import sys
@@ -20,11 +22,43 @@ KATEX_JS = SKILL_DIR / "assets" / "katex.min.js"
 RTL_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 UNICODE_MATH_HACKS = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]")
 SVG_COLOR_ATTRS = ("fill", "stroke", "stop-color", "color")
-SVG_ALLOWED_COLOR_RE = re.compile(
-    r"^(?:none|transparent|currentcolor|inherit|var\(\s*--[a-zA-Z0-9_-]+\s*\)|url\(\s*#[^)]+\s*\))$",
-    re.I,
+SVG_THEME_SAFE_KEYWORDS = frozenset(
+    {"none", "transparent", "currentcolor", "inherit", "context-fill", "context-stroke"}
 )
-SVG_VIEWBOX_RE = re.compile(r"^\s*[+-]?\d+(?:\.\d+)?(?:[\s,]+[+-]?\d+(?:\.\d+)?){3}\s*$")
+SVG_THEME_SAFE_FUNC_RE = re.compile(r"^(?:var|url|color-mix|light-dark)\s*\(.*\)$", re.I | re.S)
+SVG_HEX_COLOR_RE = re.compile(r"^#([0-9a-f]{3}|[0-9a-f]{4}|[0-9a-f]{6}|[0-9a-f]{8})$", re.I)
+SVG_RGB_FUNC_RE = re.compile(r"^rgba?\(\s*([^)]+)\s*\)$", re.I)
+SVG_HSL_FUNC_RE = re.compile(r"^hsla?\(\s*([^)]+)\s*\)$", re.I)
+SVG_NAMED_EXTREME_RGB: dict[str, tuple[int, int, int]] = {
+    "black": (0, 0, 0),
+    "navy": (0, 0, 128),
+    "darkblue": (0, 0, 139),
+    "midnightblue": (25, 25, 112),
+    "indigo": (75, 0, 130),
+    "white": (255, 255, 255),
+    "snow": (255, 250, 250),
+    "ivory": (255, 255, 240),
+    "ghostwhite": (248, 248, 255),
+    "whitesmoke": (245, 245, 245),
+    "floralwhite": (255, 250, 240),
+    "mintcream": (245, 255, 250),
+    "azure": (240, 255, 255),
+    "aliceblue": (240, 248, 255),
+    "honeydew": (240, 255, 240),
+    "seashell": (255, 245, 238),
+    "oldlace": (253, 245, 230),
+    "linen": (250, 240, 230),
+    "lavenderblush": (255, 240, 245),
+    "beige": (245, 245, 220),
+    "cornsilk": (255, 248, 220),
+    "lavender": (230, 230, 250),
+    "mistyrose": (255, 228, 225),
+    "lightyellow": (255, 255, 224),
+    "lightcyan": (224, 255, 255),
+}
+_SVG_NUM = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+SVG_VIEWBOX_RE = re.compile(rf"^\s*{_SVG_NUM}(?:[\s,]+{_SVG_NUM}){{3}}\s*$")
+SVG_NUM_RE = re.compile(_SVG_NUM)
 NAMED_ENTITY_RE = re.compile(r"&([a-zA-Z][a-zA-Z0-9]+);")
 XML_BUILTIN_ENTITIES = frozenset({"amp", "lt", "gt", "quot", "apos"})
 EXTERNAL_URL_RE = re.compile(r"^(?:https?:)?//", re.I)
@@ -60,37 +94,6 @@ class VerificationReport:
         if strict and self.warnings:
             return False
         return True
-
-
-@dataclass(frozen=True)
-class SvgTextBox:
-    label: str
-    anchor_x: float
-    baseline_y: float
-    font_size: float
-    x0: float
-    y0: float
-    x1: float
-    y1: float
-    anchor: str
-    direction: str
-    skip_geom: bool
-
-
-@dataclass(frozen=True)
-class SvgLine:
-    x1: float
-    y1: float
-    x2: float
-    y2: float
-
-
-@dataclass(frozen=True)
-class SvgRect:
-    x: float
-    y: float
-    w: float
-    h: float
 
 
 EXP_TOKEN_RE = re.compile(r"(?:\\exp\b|\bexp\b)", re.I)
@@ -314,16 +317,6 @@ def _normalize_svg_html_entities(raw: str) -> str:
     return NAMED_ENTITY_RE.sub(_replace, raw)
 
 
-def _text_x_bounds(anchor_x: float, width: float, anchor: str, direction: str) -> tuple[float, float]:
-    """Compute horizontal [x0, x1] bounds accounting for text-anchor and RTL mirroring."""
-    if anchor == "middle":
-        return anchor_x - width / 2, anchor_x + width / 2
-    extends_left = (anchor == "start") if direction == "rtl" else (anchor == "end")
-    if extends_left:
-        return anchor_x - width, anchor_x
-    return anchor_x, anchor_x + width
-
-
 def _parse_style_dict(style_str: str) -> dict[str, str]:
     out: dict[str, str] = {}
     for decl in style_str.split(";"):
@@ -333,169 +326,235 @@ def _parse_style_dict(style_str: str) -> dict[str, str]:
     return out
 
 
-def _parse_float(val: str | None, default: float = 0.0) -> float:
-    if not val:
-        return default
-    m = re.search(r"-?\d+(?:\.\d+)?", val)
-    return float(m.group(0)) if m else default
+SVG_SKIP_RTL_TAGS = frozenset(
+    {"defs", "marker", "symbol", "pattern", "clippath", "title", "desc", "style", "script"}
+)
 
 
-def _parse_translate(transform: str) -> tuple[float, float, bool]:
-    """Return (dx, dy, has_non_translate_transform) for an SVG transform attribute."""
-    if not transform:
-        return 0.0, 0.0, False
-    has_non_translate = bool(re.search(r"\b(?:rotate|scale|skewX|skewY|matrix)\s*\(", transform, re.I))
-    dx = dy = 0.0
-    for m in re.finditer(r"\btranslate\s*\(\s*([^)]+)\)", transform, re.I):
-        nums = [float(n) for n in re.findall(r"-?\d+(?:\.\d+)?", m.group(1))]
-        if nums:
-            dx += nums[0]
-            if len(nums) > 1:
-                dy += nums[1]
-    return dx, dy, has_non_translate
-
-
-def _seg_intersects_box(
-    x1: float, y1: float, x2: float, y2: float, bx0: float, by0: float, bx1: float, by1: float
-) -> bool:
-    """Liang-Barsky segment vs. axis-aligned bounding box intersection."""
-    dx, dy = x2 - x1, y2 - y1
-    t0, t1 = 0.0, 1.0
-    for p, q in ((-dx, x1 - bx0), (dx, bx1 - x1), (-dy, y1 - by0), (dy, by1 - y1)):
-        if p == 0:
-            if q < 0:
-                return False
-        else:
-            r = q / p
-            if p < 0:
-                if r > t1:
-                    return False
-                if r > t0:
-                    t0 = r
-            else:
-                if r < t0:
-                    return False
-                if r < t1:
-                    t1 = r
-    return t0 <= t1
-
-
-def _extract_svg_elements(
-    el: ET.Element,
-    tx: float,
-    ty: float,
-    inherited_fs: float,
-    has_non_translate_transform: bool,
-    texts: list[SvgTextBox],
-    lines: list[SvgLine],
-    rects: list[SvgRect],
-) -> None:
-    """Collect SVG <text>, <line>, and filled <rect> geometry in viewBox space."""
-    dx, dy, local_non_translate = _parse_translate(el.attrib.get("transform", ""))
-    cur_tx, cur_ty = tx + dx, ty + dy
-    cur_non_translate = has_non_translate_transform or local_non_translate
-    style_map = _parse_style_dict(el.attrib.get("style", ""))
-    fs_raw = style_map.get("font-size") or el.attrib.get("font-size")
-    cur_fs = _parse_float(fs_raw, inherited_fs) if fs_raw else inherited_fs
-
+def _collect_svg_rtl_ltr_warnings(el: ET.Element, idx: int, inherited_dir: str, in_text: bool, out: list[str]) -> None:
+    """Warn on visible Persian/Arabic SVG text runs whose effective inherited direction is 'ltr'."""
     tag = el.tag.split("}")[-1].lower()
-    if tag == "defs":
+    if tag in SVG_SKIP_RTL_TAGS:
+        return
+    style_map = _parse_style_dict(el.attrib.get("style", ""))
+    display = (style_map.get("display") or el.attrib.get("display") or "").strip().lower()
+    if display == "none":
         return
 
-    if tag == "line" and not cur_non_translate:
-        lines.append(
-            SvgLine(
-                x1=_parse_float(el.attrib.get("x1")) + cur_tx,
-                y1=_parse_float(el.attrib.get("y1")) + cur_ty,
-                x2=_parse_float(el.attrib.get("x2")) + cur_tx,
-                y2=_parse_float(el.attrib.get("y2")) + cur_ty,
-            )
-        )
-        return
+    local_dir = (style_map.get("direction") or el.attrib.get("direction") or "").strip().lower()
+    cur_dir = local_dir if local_dir in ("ltr", "rtl") else inherited_dir
+    cur_in_text = in_text or tag in ("text", "tspan", "textpath")
 
-    if tag == "rect" and not cur_non_translate:
-        fill = (style_map.get("fill") or el.attrib.get("fill") or "").strip().lower()
-        rw = _parse_float(el.attrib.get("width"))
-        rh = _parse_float(el.attrib.get("height"))
-        if rw > 0 and rh > 0 and fill not in ("", "none", "transparent"):
-            rects.append(
-                SvgRect(
-                    x=_parse_float(el.attrib.get("x")) + cur_tx,
-                    y=_parse_float(el.attrib.get("y")) + cur_ty,
-                    w=rw,
-                    h=rh,
+    def _check_run(raw_text: str | None) -> None:
+        if cur_in_text and cur_dir == "ltr":
+            chunk = (raw_text or "").strip()
+            if chunk and RTL_RE.search(chunk):
+                out.append(
+                    f'SVG #{idx}: RTL/Persian text {chunk!r} uses direction="ltr"; use direction="rtl" instead.'
                 )
-            )
-        return
 
-    if tag == "text":
-        base_x = _parse_float(el.attrib.get("x"), 0.0) + cur_tx
-        base_y = _parse_float(el.attrib.get("y"), 0.0) + cur_ty
-        anchor = (style_map.get("text-anchor") or el.attrib.get("text-anchor") or "start").strip().lower()
-        direction = (style_map.get("direction") or el.attrib.get("direction") or "").strip().lower()
-
-        tspans = [c for c in el if c.tag.split("}")[-1].lower() == "tspan"]
-        if tspans and not (el.text or "").strip():
-            run_y = base_y
-            for sp in tspans:
-                label = "".join(sp.itertext()).strip()
-                if not label:
-                    continue
-                sp_style = _parse_style_dict(sp.attrib.get("style", ""))
-                sp_fs = _parse_float(sp_style.get("font-size") or sp.attrib.get("font-size"), cur_fs)
-                sx = _parse_float(sp.attrib.get("x"), base_x - cur_tx) + cur_tx if "x" in sp.attrib else base_x
-                if "y" in sp.attrib:
-                    run_y = _parse_float(sp.attrib.get("y"), 0.0) + cur_ty
-                elif "dy" in sp.attrib:
-                    dy_raw = sp.attrib["dy"].strip()
-                    run_y += _parse_float(dy_raw, 0.0) * (sp_fs if dy_raw.endswith("em") else 1.0)
-                sp_anchor = (sp_style.get("text-anchor") or sp.attrib.get("text-anchor") or anchor).strip().lower()
-                sp_dir = (sp_style.get("direction") or sp.attrib.get("direction") or direction).strip().lower()
-                x0, x1 = _text_x_bounds(sx, len(label) * sp_fs * 0.48, sp_anchor, sp_dir)
-                texts.append(
-                    SvgTextBox(
-                        label=label,
-                        anchor_x=sx,
-                        baseline_y=run_y,
-                        font_size=sp_fs,
-                        x0=x0,
-                        y0=run_y - sp_fs * 0.80,
-                        x1=x1,
-                        y1=run_y + sp_fs * 0.15,
-                        anchor=sp_anchor,
-                        direction=sp_dir,
-                        skip_geom=cur_non_translate,
-                    )
-                )
-        else:
-            label = "".join(el.itertext()).strip()
-            if label:
-                x0, x1 = _text_x_bounds(base_x, len(label) * cur_fs * 0.48, anchor, direction)
-                texts.append(
-                    SvgTextBox(
-                        label=label,
-                        anchor_x=base_x,
-                        baseline_y=base_y,
-                        font_size=cur_fs,
-                        x0=x0,
-                        y0=base_y - cur_fs * 0.80,
-                        x1=x1,
-                        y1=base_y + cur_fs * 0.15,
-                        anchor=anchor,
-                        direction=direction,
-                        skip_geom=cur_non_translate,
-                    )
-                )
-        return
-
+    _check_run(el.text)
     for child in el:
-        _extract_svg_elements(child, cur_tx, cur_ty, cur_fs, cur_non_translate, texts, lines, rects)
+        _collect_svg_rtl_ltr_warnings(child, idx, cur_dir, cur_in_text, out)
+        _check_run(child.tail)
+
+
+def _parse_alpha_token(token: str) -> float | None:
+    tok = token.strip()
+    try:
+        if tok.endswith("%"):
+            return max(0.0, min(1.0, float(tok[:-1]) / 100.0))
+        return max(0.0, min(1.0, float(tok)))
+    except ValueError:
+        return None
+
+
+def _split_color_func_args(raw_args: str) -> tuple[list[str], float] | None:
+    parts = [p for p in re.split(r"[\s,/]+", raw_args.strip()) if p]
+    if len(parts) not in (3, 4):
+        return None
+    alpha = _parse_alpha_token(parts[3]) if len(parts) == 4 else 1.0
+    if alpha is None:
+        return None
+    return parts[:3], alpha
+
+
+def _parse_static_color_rgba(val: str) -> tuple[float, float, float, float] | None:
+    """Parse hex, rgb()/rgba(), hsl()/hsla(), or extreme CSS named color into (r, g, b, alpha)."""
+    low = val.strip().lower()
+    if low in SVG_NAMED_EXTREME_RGB:
+        r, g, b = SVG_NAMED_EXTREME_RGB[low]
+        return float(r), float(g), float(b), 1.0
+
+    m_hex = SVG_HEX_COLOR_RE.match(low)
+    if m_hex:
+        h = m_hex.group(1)
+        if len(h) in (3, 4):
+            r = int(h[0] * 2, 16)
+            g = int(h[1] * 2, 16)
+            b = int(h[2] * 2, 16)
+            a = int(h[3] * 2, 16) / 255.0 if len(h) == 4 else 1.0
+        else:
+            r = int(h[0:2], 16)
+            g = int(h[2:4], 16)
+            b = int(h[4:6], 16)
+            a = int(h[6:8], 16) / 255.0 if len(h) == 8 else 1.0
+        return float(r), float(g), float(b), a
+
+    m_rgb = SVG_RGB_FUNC_RE.match(low)
+    if m_rgb:
+        parsed = _split_color_func_args(m_rgb.group(1))
+        if parsed is None:
+            return None
+        comps, alpha = parsed
+        chans: list[float] = []
+        for p in comps:
+            try:
+                v = float(p[:-1]) * 2.55 if p.endswith("%") else float(p)
+            except ValueError:
+                return None
+            chans.append(max(0.0, min(255.0, v)))
+        return chans[0], chans[1], chans[2], alpha
+
+    m_hsl = SVG_HSL_FUNC_RE.match(low)
+    if m_hsl:
+        parsed = _split_color_func_args(m_hsl.group(1))
+        if parsed is None:
+            return None
+        (h_raw, s_raw, l_raw), alpha = parsed
+        if not (s_raw.endswith("%") and l_raw.endswith("%")):
+            return None
+        try:
+            if h_raw.endswith("turn"):
+                hue = float(h_raw[:-4]) % 1.0
+            elif h_raw.endswith("rad"):
+                hue = (float(h_raw[:-3]) / (2.0 * math.pi)) % 1.0
+            elif h_raw.endswith("grad"):
+                hue = (float(h_raw[:-4]) / 400.0) % 1.0
+            else:
+                hue = (float(h_raw.removesuffix("deg")) / 360.0) % 1.0
+            sat = max(0.0, min(1.0, float(s_raw[:-1]) / 100.0))
+            light = max(0.0, min(1.0, float(l_raw[:-1]) / 100.0))
+        except ValueError:
+            return None
+        rf, gf, bf = colorsys.hls_to_rgb(hue, light, sat)
+        return rf * 255.0, gf * 255.0, bf * 255.0, alpha
+
+    return None
+
+
+def _is_dark_mode_contrast_trap(val: str) -> bool:
+    """Return True for static near-black or low-chroma near-white colors that lose contrast across themes."""
+    low = val.strip().lower()
+    if not low or low in SVG_THEME_SAFE_KEYWORDS or SVG_THEME_SAFE_FUNC_RE.match(low):
+        return False
+    rgba = _parse_static_color_rgba(low)
+    if rgba is None:
+        return False
+    r, g, b, alpha = rgba
+    if alpha < 0.25:
+        return False
+
+    def _linear(ch: float) -> float:
+        c = ch / 255.0
+        return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+    lum = 0.2126 * _linear(r) + 0.7152 * _linear(g) + 0.0722 * _linear(b)
+    return lum <= 0.04 or (lum >= 0.85 and min(r, g, b) >= 220.0)
+
+
+def _is_valid_viewbox(vb_raw: str) -> bool:
+    """Return True for a valid finite SVG viewBox with positive width and height."""
+    if not SVG_VIEWBOX_RE.match(vb_raw):
+        return False
+    nums = [float(n) for n in SVG_NUM_RE.findall(vb_raw)]
+    return len(nums) == 4 and all(math.isfinite(n) for n in nums) and nums[2] > 0 and nums[3] > 0
+
+
+class SvgExtractor(HTMLParser):
+    """Extract top-level inline <svg> slices while skipping script, style, template, and comments."""
+
+    def __init__(self, source: str) -> None:
+        super().__init__(convert_charrefs=False)
+        self._source = source
+        self._line_starts = [0]
+        for i, ch in enumerate(source):
+            if ch == "\n":
+                self._line_starts.append(i + 1)
+        self._in_raw_tag: str | None = None
+        self._template_depth = 0
+        self._svg_depth = 0
+        self._svg_start: int | None = None
+        self.svgs: list[str] = []
+        self.unclosed_svgs = 0
+
+    def _offset(self) -> int:
+        line, col = self.getpos()
+        return self._line_starts[line - 1] + col
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if self._in_raw_tag is not None:
+            return
+        if self._svg_depth == 0:
+            if tag in ("script", "style"):
+                self._in_raw_tag = tag
+                return
+            if tag == "template":
+                self._template_depth += 1
+                return
+            if self._template_depth > 0:
+                return
+            if tag == "svg":
+                self._svg_depth = 1
+                self._svg_start = self._offset()
+            return
+        if tag == "svg":
+            self._svg_depth += 1
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if self._in_raw_tag is not None or self._template_depth > 0:
+            return
+        if tag == "svg" and self._svg_depth == 0:
+            raw_tag = self.get_starttag_text()
+            if raw_tag:
+                self.svgs.append(raw_tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if self._in_raw_tag is not None:
+            if tag == self._in_raw_tag:
+                self._in_raw_tag = None
+            return
+        if self._svg_depth == 0:
+            if tag == "template" and self._template_depth > 0:
+                self._template_depth -= 1
+            return
+        if tag == "svg":
+            self._svg_depth -= 1
+            if self._svg_depth == 0 and self._svg_start is not None:
+                end_pos = self._offset()
+                gt = self._source.find(">", end_pos)
+                end_idx = (gt + 1) if gt != -1 else len(self._source)
+                self.svgs.append(self._source[self._svg_start:end_idx])
+                self._svg_start = None
+
+    def close(self) -> None:
+        super().close()
+        if self._svg_depth > 0:
+            self.unclosed_svgs += 1
+            self._svg_depth = 0
+            self._svg_start = None
 
 
 def verify_svgs(body: str) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
-    svgs = re.findall(r"<svg\b.*?</svg>", body, re.S | re.I)
+    extractor = SvgExtractor(body)
+    extractor.feed(body)
+    extractor.close()
+    svgs = extractor.svgs
     for idx, raw in enumerate(svgs, 1):
         sanitized = _normalize_svg_html_entities(raw)
         try:
@@ -505,15 +564,21 @@ def verify_svgs(body: str) -> tuple[list[str], list[str]]:
             continue
 
         vb_raw = root.attrib.get("viewBox", "")
-        vb_nums = (
-            [float(n) for n in re.findall(r"[+-]?\d+(?:\.\d+)?", vb_raw)]
-            if SVG_VIEWBOX_RE.match(vb_raw)
-            else []
-        )
-        if len(vb_nums) != 4 or vb_nums[2] <= 0 or vb_nums[3] <= 0:
+        if not _is_valid_viewbox(vb_raw):
             errors.append(f"SVG #{idx}: missing or invalid viewBox={vb_raw!r} (expected 'x y width height').")
             continue
-        vx, vy, vw, vh = vb_nums
+
+        nested_vb_bad = False
+        for el in root.iter():
+            if el is not root and el.tag.split("}")[-1].lower() == "svg" and "viewBox" in el.attrib:
+                nested_vb = el.attrib["viewBox"]
+                if not _is_valid_viewbox(nested_vb):
+                    errors.append(
+                        f"SVG #{idx}: nested <svg> has invalid viewBox={nested_vb!r} (expected 'x y width height')."
+                    )
+                    nested_vb_bad = True
+        if nested_vb_bad:
+            continue
 
         bad_colors: list[str] = []
         for el in root.iter():
@@ -521,59 +586,21 @@ def verify_svgs(body: str) -> tuple[list[str], list[str]]:
             style_map = _parse_style_dict(el.attrib.get("style", ""))
             for prop in SVG_COLOR_ATTRS:
                 for val in (el.attrib.get(prop, "").strip(), style_map.get(prop, "").strip()):
-                    if val and not SVG_ALLOWED_COLOR_RE.match(val):
+                    if val and _is_dark_mode_contrast_trap(val):
                         bad_colors.append(f"<{tag} {prop}={val!r}>")
         if bad_colors:
             sample = ", ".join(bad_colors[:4])
             extra = f" (+{len(bad_colors) - 4} more)" if len(bad_colors) > 4 else ""
             warnings.append(
-                f"SVG #{idx}: hardcoded color(s) {sample}{extra}; "
-                "use currentColor or theme CSS vars (var(--primary), var(--accent), var(--warn), "
-                "var(--danger), var(--purple), var(--muted), var(--surface-2), var(--border))."
+                f"SVG #{idx}: dark-mode contrast trap color(s) {sample}{extra}; "
+                "prefer currentColor or theme CSS vars (e.g. var(--primary), var(--surface-2)) "
+                "for light/dark readability."
             )
 
-        text_boxes: list[SvgTextBox] = []
-        lines: list[SvgLine] = []
-        rects: list[SvgRect] = []
-        _extract_svg_elements(root, 0.0, 0.0, 14.0, False, text_boxes, lines, rects)
+        _collect_svg_rtl_ltr_warnings(root, idx, "", False, warnings)
 
-        for tb in text_boxes:
-            if RTL_RE.search(tb.label) and tb.direction == "ltr":
-                warnings.append(
-                    f'SVG #{idx}: RTL/Persian text {tb.label!r} uses direction="ltr"; use direction="rtl" instead.'
-                )
-
-        geom_texts = [tb for tb in text_boxes if not tb.skip_geom]
-        for i, a in enumerate(geom_texts):
-            for b in geom_texts[i + 1 :]:
-                if a.x0 < b.x1 and b.x0 < a.x1 and a.y0 < b.y1 and b.y0 < a.y1:
-                    warnings.append(f"SVG #{idx}: overlapping text labels {a.label!r} and {b.label!r}.")
-
-        for tb in geom_texts:
-            if tb.x0 < vx - 4 or tb.x1 > vx + vw + 4 or tb.y0 < vy - 4 or tb.y1 > vy + vh + 4:
-                warnings.append(
-                    f"SVG #{idx}: text {tb.label!r} extends outside viewBox ({vx:g} {vy:g} {vw:g} {vh:g})."
-                )
-
-            mx = min(3.0, (tb.x1 - tb.x0) * 0.25)
-            my = min(2.5, (tb.y1 - tb.y0) * 0.25)
-            for ln in lines:
-                if _seg_intersects_box(ln.x1, ln.y1, ln.x2, ln.y2, tb.x0 + mx, tb.y0 + my, tb.x1 - mx, tb.y1 - my):
-                    warnings.append(
-                        f"SVG #{idx}: text {tb.label!r} collides with line ({ln.x1:g},{ln.y1:g})-({ln.x2:g},{ln.y2:g})."
-                    )
-                    break
-
-            cy = (tb.y0 + tb.y1) / 2
-            containing = [r for r in rects if r.x <= tb.anchor_x <= r.x + r.w and r.y <= cy <= r.y + r.h]
-            if containing:
-                rect = min(containing, key=lambda r: r.w * r.h)
-                rx0, rx1 = _text_x_bounds(tb.anchor_x, len(tb.label) * tb.font_size * 0.52, tb.anchor, tb.direction)
-                if rx0 < rect.x - 4 or rx1 > rect.x + rect.w + 4 or tb.y0 < rect.y - 2 or tb.y1 > rect.y + rect.h + 2:
-                    warnings.append(
-                        f"SVG #{idx}: text {tb.label!r} overflows containing <rect> "
-                        f"(x={rect.x:g}..{rect.x + rect.w:g}, y={rect.y:g}..{rect.y + rect.h:g})."
-                    )
+    if extractor.unclosed_svgs:
+        errors.append(f"SVG #{len(svgs) + 1}: malformed XML (unclosed <svg> tag).")
     return errors, warnings
 
 

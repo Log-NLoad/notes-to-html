@@ -417,87 +417,149 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("viewBox", res.stderr)
 
-    def test_warns_on_svg_hardcoded_colors(self) -> None:
-        fragment = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 300 120">
-              <rect x="20" y="20" width="100" height="40" fill="#dbeafe" stroke="#1d4ed8"/>
-              <text x="70" y="45" text-anchor="middle" style="fill: #0f172a">Box</text>
-            </svg>
-          </div>
-        </article>
-        """
-        self.assert_advisory_warning(fragment, "hardcoded color")
+    def test_warns_on_svg_dark_mode_contrast_traps(self) -> None:
+        cases = [
+            ("hex black", '<rect x="10" y="10" width="80" height="40" fill="#000"/>'),
+            ("slate near-black inline style", '<text x="70" y="45" style="fill: #0f172a">Box</text>'),
+            ("named black", '<line x1="10" y1="20" x2="90" y2="20" stroke="black"/>'),
+            ("rgb near-black", '<circle cx="50" cy="50" r="10" fill="rgb(15, 23, 42)"/>'),
+            ("hsl near-black", '<circle cx="50" cy="50" r="10" fill="hsl(220, 40%, 8%)"/>'),
+            ("hex white", '<rect x="10" y="10" width="80" height="40" fill="#ffffff"/>'),
+            ("near-white slate-50", '<rect x="10" y="10" width="80" height="40" fill="#f8fafc"/>'),
+            ("named white", '<text x="70" y="45" fill="white">Label</text>'),
+            ("named snow", '<rect x="10" y="10" width="80" height="40" fill="snow"/>'),
+        ]
+        for label, body_svg in cases:
+            with self.subTest(case=label):
+                fragment = (
+                    '<article class="card"><span class="tex">x = 1</span>'
+                    f'<div class="circuit-box"><svg viewBox="0 0 200 100">{body_svg}</svg></div>'
+                    "</article>"
+                )
+                self.assert_advisory_warning(fragment, "dark-mode contrast")
 
-    def test_warns_on_svg_overlapping_text(self) -> None:
+    def test_allows_modern_css_svg2_colors_domain_palettes_and_scoped_svg_styles(self) -> None:
         fragment = """
         <article class="card">
-          <span class="tex">x = 1</span>
+          <span class="tex">R = 4.7\\text{ k}\\Omega</span>
           <div class="circuit-box">
-            <svg viewBox="0 0 400 180">
-              <text x="150" y="90" direction="ltr" font-size="13" fill="currentColor">C(sigma_ave,0)</text>
-              <text x="180" y="92" direction="ltr" font-size="12" fill="var(--accent)">2theta_p</text>
+            <svg viewBox="0 0 360 160">
+              <style>
+                .wire { stroke: #111; }
+                html[data-theme="dark"] .wire { stroke: #fff; }
+              </style>
+              <defs>
+                <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" stroke="context-fill"/>
+                </marker>
+                <linearGradient id="spectrum" x1="0%" y1="0%" x2="100%" y2="0%">
+                  <stop offset="0%" stop-color="#dc2626"/>
+                  <stop offset="25%" stop-color="#f97316"/>
+                  <stop offset="50%" stop-color="#ffff00"/>
+                  <stop offset="75%" stop-color="#16a34a"/>
+                  <stop offset="90%" stop-color="#00ffff"/>
+                  <stop offset="100%" stop-color="#7c3aed"/>
+                </linearGradient>
+              </defs>
+              <rect x="20" y="20" width="120" height="30" fill="url(#spectrum)" stroke="var(--border, #cbd5e1)"/>
+              <rect x="24" y="58" width="16" height="36" fill="#8b4513"/>
+              <rect x="44" y="58" width="16" height="36" fill="#eab308"/>
+              <rect x="64" y="58" width="16" height="36" fill="#2563eb"/>
+              <rect x="84" y="58" width="16" height="36" fill="#d4af37"/>
+              <rect x="160" y="20" width="160" height="40" fill="color-mix(in srgb, var(--primary) 20%, transparent)" stroke="var(--accent-soft, #ccfbf1)"/>
+              <line x1="160" y1="90" x2="320" y2="90" class="wire" marker-end="url(#arrow)"/>
+              <text x="240" y="120" text-anchor="middle" fill="light-dark(#1e293b, #e2e8f0)">Adaptive Label</text>
+              <rect x="160" y="130" width="160" height="12" fill="rgba(0, 0, 0, 0.08)" stroke="#00000020"/>
             </svg>
           </div>
         </article>
         """
-        self.assert_advisory_warning(fragment, "overlapping text")
-
-    def test_warns_on_svg_clipped_text(self) -> None:
-        fragment = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 200 100">
-              <text x="160" y="50" direction="ltr" font-size="14" fill="currentColor">Long label outside viewBox</text>
-            </svg>
-          </div>
-        </article>
-        """
-        self.assert_advisory_warning(fragment, "outside viewBox")
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
     def test_warns_on_svg_persian_text_with_ltr_direction(self) -> None:
+        cases = [
+            (
+                "direct attribute",
+                '<svg viewBox="0 0 360 120"><text x="180" y="60" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">مواد ترد (e &lt; 0.05)</text></svg>',
+            ),
+            (
+                "inherited from svg",
+                '<svg viewBox="0 0 360 120" direction="ltr"><g><text x="180" y="60" fill="currentColor">نیروی برشی</text></g></svg>',
+            ),
+            (
+                "inherited inline style on g into tspan",
+                '<svg viewBox="0 0 360 120"><g style="direction: ltr"><text x="180" y="60" fill="currentColor"><tspan>ولتاژ</tspan></text></g></svg>',
+            ),
+            (
+                "tail text after ltr tspan inside ltr text",
+                '<svg viewBox="0 0 360 120"><text x="180" y="60" direction="ltr" fill="currentColor"><tspan>V = 5V</tspan> ولت</text></svg>',
+            ),
+        ]
+        for label, svg in cases:
+            with self.subTest(case=label):
+                fragment = f'<article class="card"><span class="tex">x = 1</span><div class="circuit-box">{svg}</div></article>'
+                self.assert_advisory_warning(fragment, 'direction="ltr"', lang="fa")
+
+    def test_allows_inherited_rtl_mixed_tspan_and_hidden_or_def_svg_text(self) -> None:
         fragment = """
         <article class="card">
-          <span class="tex">x = 1</span>
+          <span class="tex">F = ma</span>
           <div class="circuit-box">
-            <svg viewBox="0 0 360 120">
-              <text x="180" y="60" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">مواد ترد (e &lt; 0.05)</text>
+            <svg viewBox="0 0 360 140" direction="ltr">
+              <defs>
+                <text x="10" y="10" direction="ltr">تعریف مخفی</text>
+              </defs>
+              <title>عنوان شکل</title>
+              <desc>توضیح شکل</desc>
+              <symbol id="sym"><text x="0" y="10" direction="ltr">نماد</text></symbol>
+              <g display="none">
+                <text x="50" y="50" direction="ltr">برچسب پنهان</text>
+              </g>
+              <g style="display: none">
+                <text x="50" y="70" direction="ltr">برچسب پنهان دوم</text>
+              </g>
+              <g direction="rtl">
+                <text x="180" y="60" text-anchor="middle" fill="currentColor">نیرو: <tspan direction="ltr">F = 10 N</tspan></text>
+              </g>
+            </svg>
+            <svg viewBox="0 0 200 60">
+              <text x="100" y="30" text-anchor="middle" fill="currentColor">بدون صفت جهت</text>
             </svg>
           </div>
         </article>
         """
-        self.assert_advisory_warning(fragment, 'direction="ltr"', lang="fa")
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
-    def test_warns_on_svg_text_colliding_with_line(self) -> None:
+    def test_allows_creative_svg_layouts_without_static_geometry_false_positives(self) -> None:
         fragment = """
         <article class="card">
-          <span class="tex">x = 1</span>
+          <span class="tex">F_{\\text{net}} = m a</span>
           <div class="circuit-box">
             <svg viewBox="0 0 360 160">
-              <line x1="120" y1="20" x2="120" y2="140" stroke="var(--muted)" stroke-width="2"/>
-              <text x="105" y="80" direction="ltr" font-size="13" fill="currentColor">sigma_max</text>
+              <style>.lbl { font-size: 85%; }</style>
+              <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                <path d="M 0 0 L 10 5 L 0 10 z" fill="var(--primary)"/>
+              </marker>
+              <line x1="20" y1="80" x2="340" y2="80" stroke="var(--border)" stroke-dasharray="4 4"/>
+              <rect x="120" y="68" width="120" height="24" fill="var(--diagram-bg)"/>
+              <text x="180" y="80" dominant-baseline="middle" text-anchor="middle" class="lbl" fill="currentColor">
+                <tspan>F</tspan><tspan dy="4" font-size="0.75em">net</tspan>
+              </text>
+              <rect x="140" y="100" width="40" height="40" fill="var(--accent-soft)"/>
+              <text x="160" y="120" dominant-baseline="hanging" text-anchor="middle" dx="25" fill="currentColor">95% Confidence Band Label</text>
+              <text x="180" y="10" dominant-baseline="hanging" text-anchor="middle" fill="currentColor">Top Edge Title</text>
+              <text x="180" y="10" display="none" fill="currentColor">Alternate State Title</text>
             </svg>
           </div>
         </article>
         """
-        self.assert_advisory_warning(fragment, "collides with line")
-
-    def test_warns_on_svg_text_overflowing_rect(self) -> None:
-        fragment = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 360 160">
-              <rect x="80" y="40" width="90" height="40" rx="6" fill="var(--surface-2)" stroke="var(--border)"/>
-              <text x="90" y="65" direction="ltr" font-size="13" fill="currentColor">Very Long Legend Label Exceeding Box</text>
-            </svg>
-          </div>
-        </article>
-        """
-        self.assert_advisory_warning(fragment, "overflows containing <rect>")
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
     def test_valid_svg_with_translate_tspan_and_rotated_label_passes(self) -> None:
         fragment = """
@@ -523,19 +585,21 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
     def test_rejects_svg_invalid_viewbox_units_and_malformed_xml(self) -> None:
-        bad_vb = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 300px 120px">
-              <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)"/>
-            </svg>
-          </div>
-        </article>
-        """
-        res_vb = self.build_and_verify(bad_vb, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res_vb.returncode, 0)
-        self.assertIn("viewBox", res_vb.stderr)
+        for vb_val in ("0 0 300px 120px", "0 0 0 120", "0 0 300 -10"):
+            with self.subTest(viewBox=vb_val):
+                bad_vb = f"""
+                <article class="card">
+                  <span class="tex">x = 1</span>
+                  <div class="circuit-box">
+                    <svg viewBox="{vb_val}">
+                      <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)"/>
+                    </svg>
+                  </div>
+                </article>
+                """
+                res_vb = self.build_and_verify(bad_vb, title="T", subtitle="", lang="en", mode="notes")
+                self.assertNotEqual(res_vb.returncode, 0)
+                self.assertIn("viewBox", res_vb.stderr)
 
         bad_xml = """
         <article class="card">
@@ -549,7 +613,62 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertNotEqual(res_xml.returncode, 0)
         self.assertIn("malformed XML", res_xml.stderr)
 
-    def test_valid_svg_html5_entities_rtl_anchor_and_grazing_near_miss_pass(self) -> None:
+    def test_html_aware_svg_extraction_handles_nested_svgs_templates_scripts_and_unclosed(self) -> None:
+        valid_nested_and_ignored = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <!-- <svg><broken></svg> -->
+          <script>
+            const tpl = `<svg viewBox="0 0 ${w} ${h}"><rect width="${w}" height="${h}"></svg>`;
+          </script>
+          <template>
+            <svg><unclosed></svg>
+          </template>
+          <div class="circuit-box">
+            <svg viewBox="0 0 320 140">
+              <svg x="10" y="10" width="80" height="80">
+                <circle cx="40" cy="40" r="20" fill="var(--primary)"/>
+              </svg>
+              <svg x="120" y="10" width="80" height="80" viewBox="0 0 80 80">
+                <rect x="5" y="5" width="70" height="70" fill="var(--accent)"/>
+              </svg>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(valid_nested_and_ignored, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
+
+        unclosed_svg = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 200 100"><rect x="10" y="10" width="50" height="30" fill="var(--primary)"/>
+          </div>
+        </article>
+        """
+        res_unclosed = self.build_and_verify(unclosed_svg, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_unclosed.returncode, 1)
+        self.assertIn("malformed XML", res_unclosed.stderr)
+
+        bad_nested_vb = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 300 120">
+              <svg x="10" y="10" viewBox="0 0 80px 80px">
+                <circle cx="40" cy="40" r="20" fill="var(--primary)"/>
+              </svg>
+            </svg>
+          </div>
+        </article>
+        """
+        res_nested_vb = self.build_and_verify(bad_nested_vb, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_nested_vb.returncode, 1)
+        self.assertIn("viewBox", res_nested_vb.stderr)
+
+    def test_valid_svg_html5_entities_and_rtl_anchor_pass(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -564,20 +683,6 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         """
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
-
-    def test_warns_on_svg_vertical_rect_overflow(self) -> None:
-        fragment = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 360 140">
-              <rect x="80" y="50" width="140" height="10" fill="var(--surface-2)" stroke="var(--border)"/>
-              <text x="150" y="61" text-anchor="middle" direction="ltr" font-size="18" fill="currentColor">Tall</text>
-            </svg>
-          </div>
-        </article>
-        """
-        self.assert_advisory_warning(fragment, "overflows containing <rect>")
 
 
 if __name__ == "__main__":

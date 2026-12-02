@@ -2,7 +2,7 @@
 
 status: accepted
 
-We split document verification in `scripts/verify_html.py` into two explicit **Document Verification Tiers**: a blocking **Hard Invariant Gate** (exit `1`) reserved strictly for zero-false-positive structural breaks (offline self-containment, stray ASCII control characters, unescaped `<`/`>` or nested tags in math, RTL characters inside KaTeX, KaTeX syntax failures under `throwOnError: true`, malformed inline `<svg>` XML, and missing/invalid `<svg>` `viewBox`) and a non-blocking **Advisory Lint** channel (exit `0` by default, promotable to exit `1` via `--strict`) for weaker-model quality hints (math-free notices, KaTeX strict-mode diagnostics, `\exp(u) = e^u` clarity notes, prose Unicode math hacks, and non-structural SVG color/layout diagnostics).
+We split document verification in `scripts/verify_html.py` into two explicit **Document Verification Tiers**: a blocking **Hard Invariant Gate** (exit `1`) reserved strictly for zero-false-positive structural breaks (offline self-containment, stray ASCII control characters, unescaped `<`/`>` or nested tags in math, RTL characters inside KaTeX, KaTeX syntax failures under `throwOnError: true`, malformed inline `<svg>` XML, and missing/invalid `<svg>` `viewBox`) and a non-blocking **Advisory Lint** channel (exit `0` by default, promotable to exit `1` via `--strict`) for weaker-model quality hints (math-free notices, KaTeX strict-mode diagnostics, `\exp(u) = e^u` clarity notes, prose Unicode math hacks, and SVG dark-mode contrast-trap and RTL direction diagnostics; see ADR-0004 for the retirement of static SVG layout heuristics).
 
 ## Considered Options
 
