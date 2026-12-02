@@ -1,4 +1,4 @@
-"""Smoke tests for scripts/build_html.py and scripts/verify_html.py."""
+"""Interface-anchored test suite for notes-to-html bundler, verifier, and Study Engine."""
 
 import contextlib
 import io
@@ -13,13 +13,18 @@ ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = ROOT / "scripts" / "build_html.py"
 VERIFY_SCRIPT = ROOT / "scripts" / "verify_html.py"
 DOM_HARNESS = ROOT / "tests" / "dom_harness.js"
+SKILL_MD = ROOT / "SKILL.md"
+CONTRACT_MD = ROOT / "references" / "html-contract.md"
+
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
 import verify_html  # noqa: E402
 
 
-class NotesToHtmlSkillTests(unittest.TestCase):
+class SkillTestBase(unittest.TestCase):
+    """Shared helpers crossing the public build/verify CLI and Node DOM runtime seams."""
+
     def build_html(
         self,
         fragment: str,
@@ -62,9 +67,22 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             return out_path.read_text(encoding="utf-8")
 
     def build_and_verify(
-        self, fragment: str, *, title: str, subtitle: str, lang: str, mode: str, strict: bool = False
+        self,
+        fragment: str,
+        *,
+        title: str,
+        subtitle: str,
+        lang: str,
+        mode: str,
+        strict: bool = False,
     ) -> subprocess.CompletedProcess[str]:
-        built = self.build_html(fragment, title=title, subtitle=subtitle, lang=lang, mode=mode)
+        built = self.build_html(
+            fragment,
+            title=title,
+            subtitle=subtitle,
+            lang=lang,
+            mode=mode,
+        )
         with tempfile.TemporaryDirectory() as tmp:
             out_path = Path(tmp) / "output.html"
             out_path.write_text(built, encoding="utf-8")
@@ -85,7 +103,14 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             return verify_html.verify_file(out_path)
 
     def assert_advisory_warning(
-        self, fragment: str, expected_text: str, *, title: str = "T", subtitle: str = "", lang: str = "en", mode: str = "notes"
+        self,
+        fragment: str,
+        expected_text: str,
+        *,
+        title: str = "T",
+        subtitle: str = "",
+        lang: str = "en",
+        mode: str = "notes",
     ) -> None:
         res = self.build_and_verify(fragment, title=title, subtitle=subtitle, lang=lang, mode=mode)
         self.assertEqual(res.returncode, 0, msg=res.stderr)
@@ -101,85 +126,34 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertIn(expected_text, strict_res.stderr)
         self.assertIn("VERIFICATION FAILED (strict mode)", strict_res.stderr)
 
-    def test_rejects_external_auto_loaded_resources_and_css_imports(self) -> None:
-        cases = [
-            ("script src", '<script src="https://cdn.example.com/lib.js"></script>'),
-            ("stylesheet link", '<link rel="stylesheet" href="https://cdn.example.com/app.css" />'),
-            ("protocol-relative img", '<img src="//cdn.example.com/diagram.png" alt="d" />'),
-            ("iframe src", '<iframe src="https://example.com/embed"></iframe>'),
-            ("source srcset", '<picture><source srcset="https://cdn.example.com/a.webp 1x" /></picture>'),
-            ("comma-adjacent srcset", '<img srcset="local.png,https://cdn.example.com/b.png" alt="d" />'),
-            ("video poster", '<video poster="https://cdn.example.com/thumb.jpg"></video>'),
-            ("css @import", '<style>@import url("https://fonts.googleapis.com/css2?family=Inter");</style>'),
-            ("css @import tight quote", '<style>@import"https://fonts.googleapis.com/css2?family=Inter";</style>'),
-            ("css @import comment", '<style>@import/*c*/"https://fonts.googleapis.com/css2?family=Inter";</style>'),
-            ("css url()", '<style>.bg { background-image: url(https://cdn.example.com/bg.png); }</style>'),
-            ("css url() quoted space", '<style>.bg { background-image: url(" https://cdn.example.com/bg.png"); }</style>'),
-            ("inline style url()", '<div style="background: url(\'https://cdn.example.com/x.png\')"></div>'),
-        ]
-        for label, snippet in cases:
-            with self.subTest(case=label):
-                fragment = f'<article class="card"><span class="tex">x = 1</span>{snippet}</article>'
-                res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-                self.assertEqual(res.returncode, 1, msg=f"Expected failure for {label}; stdout={res.stdout}")
-                self.assertIn("VERIFICATION FAILED:", res.stderr)
+    def run_dom_script(
+        self,
+        built_html: str,
+        js_body: str,
+        *,
+        layout_hook_js: str = "null",
+    ) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            html_path = Path(tmp) / "doc.html"
+            html_path.write_text(built_html, encoding="utf-8")
+            script = (
+                f"const {{ loadBuiltHtml }} = require({str(DOM_HARNESS)!r});\n"
+                f"const layoutHook = {layout_hook_js};\n"
+                f"const {{ window, document }} = loadBuiltHtml({str(html_path)!r}, {{ layoutHook }});\n"
+                f"const result = (() => {{\n{js_body}\n}})();\n"
+                f"console.log(JSON.stringify(result));\n"
+            )
+            res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+            self.assertEqual(
+                res.returncode,
+                0,
+                msg=f"Node DOM test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}",
+            )
+            return json.loads(res.stdout)
 
-    def test_allows_clickable_external_links_metadata_and_script_url_strings(self) -> None:
-        fragment = """
-        <article class="card">
-          <link rel="canonical" href="https://example.edu/lecture-1" />
-          <link rel="license" href="https://opensource.org/licenses/MIT" />
-          <p>Read more on <a href="https://en.wikipedia.org/wiki/Normal_distribution">Wikipedia</a>.</p>
-          <p><span class="tex">x = 1</span></p>
-          <img src="data:image/png;base64,iVBORw0KGgo=" alt="inline" />
-          <style>
-            /* @import url("https://fonts.googleapis.com/css2"); background: url(https://cdn.example.com/a.png); */
-            .note-box { padding: 4px; }
-          </style>
-          <script>
-            const exampleTag = '<script src="https://cdn.example.com/demo.js"><\\/script>';
-            const exampleLink = '<link rel="stylesheet" href="https://cdn.example.com/demo.css">';
-          </script>
-        </article>
-        """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertEqual(res.returncode, 0, msg=res.stderr)
-        self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
-    def test_rejects_stray_ascii_control_character(self) -> None:
-        fragment = '<article class="card"><span class="tex">\x0crac{1}{2}</span></article>'
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertEqual(res.returncode, 1)
-        self.assertIn("stray ASCII control", res.stderr)
-
-    def test_warns_on_math_free_conceptual_notes(self) -> None:
-        fragment = """
-        <article class="card searchable">
-          <div class="card-header"><h2>Cell Biology Overview</h2><span class="badge">Lecture 1</span></div>
-          <p>Mitochondria synthesize ATP via oxidative phosphorylation.</p>
-        </article>
-        """
-        self.assert_advisory_warning(fragment, "No .tex or .tex-block")
-
-    def test_verify_file_returns_pure_frozen_report_without_stdout(self) -> None:
-        built = self.build_html(
-            '<article class="card"><span class="tex">x = 1</span></article>',
-            title="Report Test",
-            subtitle="",
-            lang="en",
-            mode="notes",
-        )
-        stdout_buf = io.StringIO()
-        with contextlib.redirect_stdout(stdout_buf):
-            report = self.verify_report(built)
-        self.assertEqual(stdout_buf.getvalue(), "")
-        self.assertIsInstance(report, verify_html.VerificationReport)
-        self.assertEqual(report.errors, ())
-        self.assertEqual(report.warnings, ())
-        self.assertTrue(report.passed())
-        self.assertTrue(report.passed(strict=True))
-        with self.assertRaises(AttributeError):
-            report.errors = ("mutated",)  # type: ignore[misc]
+class HardInvariantGateTests(SkillTestBase):
+    """Suite 1: Positive baselines and blocking Tier 1 Hard Invariant failures."""
 
     def test_persian_guide_mode_passes_verification(self) -> None:
         fragment = """
@@ -239,6 +213,199 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
+    def test_valid_theme_aware_svg_passes_verification(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">F = k q_1 q_2 / r^2</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 400 160" role="img" aria-label="Force diagram">
+              <rect x="20" y="20" width="140" height="44" rx="8" fill="var(--surface-2)" stroke="var(--primary)" stroke-width="2"/>
+              <text x="90" y="47" text-anchor="middle" direction="rtl" font-size="13" fill="currentColor">بار اول</text>
+              <line x1="160" y1="42" x2="260" y2="42" stroke="var(--accent)" stroke-width="2"/>
+              <text x="210" y="28" text-anchor="middle" direction="ltr" font-size="13" fill="var(--accent)">F12</text>
+              <circle cx="300" cy="42" r="10" fill="var(--danger)"/>
+              <text x="300" y="74" text-anchor="middle" direction="ltr" font-size="13" fill="var(--danger)">+q2</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="SVG OK", subtitle="", lang="fa", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_tier1_minimal_fragment_builds_and_passes_cleanly(self) -> None:
+        fragment = """
+        <section>
+          <h2>Minimal Study Note</h2>
+          <p>Energy conservation: <span class="tex">E = K + U</span>.</p>
+          <svg viewBox="0 0 120 40" role="img" aria-label="Minimal line">
+            <line x1="10" y1="20" x2="110" y2="20" stroke="currentColor" stroke-width="2" />
+          </svg>
+        </section>
+        """
+        res = self.build_and_verify(fragment, title="Tier 1", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
+
+    def test_rejects_external_auto_loaded_resources_and_css_imports(self) -> None:
+        cases = [
+            ("script src", '<script src="https://cdn.example.com/lib.js"></script>'),
+            ("stylesheet link", '<link rel="stylesheet" href="https://cdn.example.com/app.css" />'),
+            ("protocol-relative img", '<img src="//cdn.example.com/diagram.png" alt="d" />'),
+            ("iframe src", '<iframe src="https://example.com/embed"></iframe>'),
+            ("source srcset", '<picture><source srcset="https://cdn.example.com/a.webp 1x" /></picture>'),
+            ("comma-adjacent srcset", '<img srcset="local.png,https://cdn.example.com/b.png" alt="d" />'),
+            ("video poster", '<video poster="https://cdn.example.com/thumb.jpg"></video>'),
+            ("css @import", '<style>@import url("https://fonts.googleapis.com/css2?family=Inter");</style>'),
+            ("css @import tight quote", '<style>@import"https://fonts.googleapis.com/css2?family=Inter";</style>'),
+            ("css @import comment", '<style>@import/*c*/"https://fonts.googleapis.com/css2?family=Inter";</style>'),
+            ("css url()", '<style>.bg { background-image: url(https://cdn.example.com/bg.png); }</style>'),
+            ("css url() quoted space", '<style>.bg { background-image: url(" https://cdn.example.com/bg.png"); }</style>'),
+            ("inline style url()", '<div style="background: url(\'https://cdn.example.com/x.png\')"></div>'),
+        ]
+        for label, snippet in cases:
+            with self.subTest(case=label):
+                fragment = f'<article class="card"><span class="tex">x = 1</span>{snippet}</article>'
+                res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+                self.assertEqual(res.returncode, 1, msg=f"Expected failure for {label}; stdout={res.stdout}")
+                self.assertIn("VERIFICATION FAILED:", res.stderr)
+
+    def test_rejects_stray_ascii_control_character(self) -> None:
+        fragment = '<article class="card"><span class="tex">\x0crac{1}{2}</span></article>'
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("stray ASCII control", res.stderr)
+
+    def test_rejects_rtl_inside_katex(self) -> None:
+        fragment = '<article class="card"><span class="tex">x = \\text{سلام}</span></article>'
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("RTL/Persian", res.stderr)
+        built = self.build_html(fragment, title="T", subtitle="", lang="fa", mode="notes")
+        report = self.verify_report(built)
+        self.assertFalse(report.passed())
+        self.assertFalse(report.passed(strict=True))
+        self.assertTrue(any("RTL/Persian" in err for err in report.errors))
+        self.assertEqual(report.warnings, ())
+
+    def test_rejects_unescaped_angle_bracket_in_math(self) -> None:
+        for snippet in ('<span class="tex">P(Z < 1)</span>', '<span class="tex">a <template> b</span>'):
+            with self.subTest(snippet=snippet):
+                fragment = f'<article class="card">{snippet}</article>'
+                res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+                self.assertNotEqual(res.returncode, 0)
+
+    def test_rejects_invalid_latex_syntax(self) -> None:
+        fragment = '<article class="card"><span class="tex">\\dfrac{1}{</span></article>'
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("KaTeX parse failures", res.stderr)
+
+    def test_rejects_svg_without_viewbox(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg width="300" height="120">
+              <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)" stroke-width="2"/>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("viewBox", res.stderr)
+
+    def test_rejects_svg_invalid_viewbox_units_and_malformed_xml(self) -> None:
+        for vb_val in ("0 0 300px 120px", "0 0 0 120", "0 0 300 -10"):
+            with self.subTest(viewBox=vb_val):
+                bad_vb = f"""
+                <article class="card">
+                  <span class="tex">x = 1</span>
+                  <div class="diagram-box">
+                    <svg viewBox="{vb_val}">
+                      <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)"/>
+                    </svg>
+                  </div>
+                </article>
+                """
+                res_vb = self.build_and_verify(bad_vb, title="T", subtitle="", lang="en", mode="notes")
+                self.assertNotEqual(res_vb.returncode, 0)
+                self.assertIn("viewBox", res_vb.stderr)
+
+        bad_xml = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 300 120"><line x1="10" y1="60" x2="290" y2="60"></svg>
+          </div>
+        </article>
+        """
+        res_xml = self.build_and_verify(bad_xml, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res_xml.returncode, 0)
+        self.assertIn("malformed XML", res_xml.stderr)
+
+    def test_rejects_unclosed_svg_and_invalid_nested_svg_viewbox(self) -> None:
+        unclosed_svg = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100"><rect x="10" y="10" width="50" height="30" fill="var(--primary)"/>
+          </div>
+        </article>
+        """
+        res_unclosed = self.build_and_verify(unclosed_svg, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_unclosed.returncode, 1)
+        self.assertIn("malformed XML", res_unclosed.stderr)
+
+        bad_nested_vb = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 300 120">
+              <svg x="10" y="10" viewBox="0 0 80px 80px">
+                <circle cx="40" cy="40" r="20" fill="var(--primary)"/>
+              </svg>
+            </svg>
+          </div>
+        </article>
+        """
+        res_nested_vb = self.build_and_verify(bad_nested_vb, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_nested_vb.returncode, 1)
+        self.assertIn("viewBox", res_nested_vb.stderr)
+
+
+class AdvisoryLintTests(SkillTestBase):
+    """Suite 2: Non-blocking Advisory Lint warnings and --strict promotion."""
+
+    def test_verify_file_returns_pure_frozen_report_without_stdout(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Report Test",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        stdout_buf = io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf):
+            report = self.verify_report(built)
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertIsInstance(report, verify_html.VerificationReport)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(report.warnings, ())
+        self.assertTrue(report.passed())
+        self.assertTrue(report.passed(strict=True))
+        with self.assertRaises(AttributeError):
+            report.errors = ("mutated",)  # type: ignore[misc]
+
+    def test_warns_on_math_free_conceptual_notes(self) -> None:
+        fragment = """
+        <article class="card searchable">
+          <div class="card-header"><h2>Cell Biology Overview</h2><span class="badge">Lecture 1</span></div>
+          <p>Mitochondria synthesize ATP via oxidative phosphorylation.</p>
+        </article>
+        """
+        self.assert_advisory_warning(fragment, "No .tex or .tex-block")
+
     def test_warns_on_exp_without_clarifying_note(self) -> None:
         fragment = '<article class="card"><div class="formula-block tex-block">\\exp(-x^2)</div></article>'
         self.assert_advisory_warning(fragment, "exp(u) = e^u")
@@ -248,11 +415,113 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         fragment = (
             f'<article class="card">'
             f'<div class="formula-block tex-block">\\exp(-x^2)</div>'
-            f'<p>{filler}</p>'
+            f"<p>{filler}</p>"
             f'<p>Later in another section we integrate <span class="tex">e^t</span>.</p>'
             f"</article>"
         )
         self.assert_advisory_warning(fragment, "exp(u) = e^u")
+
+    def test_warns_on_katex_strict_unicode_unit_symbols_with_grouped_warning(self) -> None:
+        fragment = (
+            '<article class="card">'
+            '<p>Resistance <span class="tex">R = 10\\text{ Ω}</span> and '
+            'capacitance <span class="tex">C = 4.7\\text{ μF}</span>.</p>'
+            "</article>"
+        )
+        self.assert_advisory_warning(fragment, "KaTeX strict")
+        built = self.build_html(fragment, title="T", subtitle="", lang="en", mode="notes")
+        report = self.verify_report(built)
+        self.assertEqual(report.errors, ())
+        self.assertTrue(report.passed())
+        self.assertFalse(report.passed(strict=True))
+        self.assertEqual(len(report.warnings), 2)
+        self.assertIn("[unknownSymbol, symbolNotInFont]", report.warnings[1])
+        self.assertIn("(+1 more)", report.warnings[1])
+
+    def test_warns_on_unicode_math_hack_in_prose(self) -> None:
+        fragment = (
+            '<article class="card">'
+            "<p>Charge is 10⁻¹⁹ C and half is ½.</p>"
+            '<span class="tex">q = 1</span>'
+            "</article>"
+        )
+        self.assert_advisory_warning(fragment, "Unicode math")
+        built = self.build_html(fragment, title="T", subtitle="", lang="en", mode="notes")
+        report = self.verify_report(built)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(len(report.warnings), 1)
+        self.assertIn("4", report.warnings[0])
+
+    def test_warns_on_svg_dark_mode_contrast_traps(self) -> None:
+        cases = [
+            ("hex black", '<rect x="10" y="10" width="80" height="40" fill="#000"/>'),
+            ("slate near-black inline style", '<text x="70" y="45" style="fill: #0f172a">Box</text>'),
+            ("named black", '<line x1="10" y1="20" x2="90" y2="20" stroke="black"/>'),
+            ("rgb near-black", '<circle cx="50" cy="50" r="10" fill="rgb(15, 23, 42)"/>'),
+            ("hsl near-black", '<circle cx="50" cy="50" r="10" fill="hsl(220, 40%, 8%)"/>'),
+            ("hex white", '<rect x="10" y="10" width="80" height="40" fill="#ffffff"/>'),
+            ("near-white slate-50", '<rect x="10" y="10" width="80" height="40" fill="#f8fafc"/>'),
+            ("named white", '<text x="70" y="45" fill="white">Label</text>'),
+            ("named snow", '<rect x="10" y="10" width="80" height="40" fill="snow"/>'),
+        ]
+        for label, body_svg in cases:
+            with self.subTest(case=label):
+                fragment = (
+                    '<article class="card"><span class="tex">x = 1</span>'
+                    f'<div class="diagram-box"><svg viewBox="0 0 200 100">{body_svg}</svg></div>'
+                    "</article>"
+                )
+                self.assert_advisory_warning(fragment, "dark-mode contrast")
+
+    def test_warns_on_svg_persian_text_with_ltr_direction(self) -> None:
+        cases = [
+            (
+                "direct attribute",
+                '<svg viewBox="0 0 360 120"><text x="180" y="60" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">مواد ترد (e &lt; 0.05)</text></svg>',
+            ),
+            (
+                "inherited from svg",
+                '<svg viewBox="0 0 360 120" direction="ltr"><g><text x="180" y="60" fill="currentColor">نیروی برشی</text></g></svg>',
+            ),
+            (
+                "inherited inline style on g into tspan",
+                '<svg viewBox="0 0 360 120"><g style="direction: ltr"><text x="180" y="60" fill="currentColor"><tspan>ولتاژ</tspan></text></g></svg>',
+            ),
+            (
+                "tail text after ltr tspan inside ltr text",
+                '<svg viewBox="0 0 360 120"><text x="180" y="60" direction="ltr" fill="currentColor"><tspan>V = 5V</tspan> ولت</text></svg>',
+            ),
+        ]
+        for label, svg in cases:
+            with self.subTest(case=label):
+                fragment = f'<article class="card"><span class="tex">x = 1</span><div class="diagram-box">{svg}</div></article>'
+                self.assert_advisory_warning(fragment, 'direction="ltr"', lang="fa")
+
+
+class CreativeValidRegressionTests(SkillTestBase):
+    """Suite 3: Creative-Valid Regression Corpus and Tier 2 / Tier 3 contract smoke tests."""
+
+    def test_allows_clickable_external_links_metadata_and_script_url_strings(self) -> None:
+        fragment = """
+        <article class="card">
+          <link rel="canonical" href="https://example.edu/lecture-1" />
+          <link rel="license" href="https://opensource.org/licenses/MIT" />
+          <p>Read more on <a href="https://en.wikipedia.org/wiki/Normal_distribution">Wikipedia</a>.</p>
+          <p><span class="tex">x = 1</span></p>
+          <img src="data:image/png;base64,iVBORw0KGgo=" alt="inline" />
+          <style>
+            /* @import url("https://fonts.googleapis.com/css2"); background: url(https://cdn.example.com/a.png); */
+            .note-box { padding: 4px; }
+          </style>
+          <script>
+            const exampleTag = '<script src="https://cdn.example.com/demo.js"><\\/script>';
+            const exampleLink = '<link rel="stylesheet" href="https://cdn.example.com/demo.css">';
+          </script>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
     def test_accepts_natural_exp_note_without_legacy_keywords(self) -> None:
         cases = [
@@ -276,56 +545,6 @@ class NotesToHtmlSkillTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
                 self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
-    def test_warns_on_katex_strict_unicode_unit_symbols_with_grouped_warning(self) -> None:
-        fragment = (
-            '<article class="card">'
-            '<p>Resistance <span class="tex">R = 10\\text{ Ω}</span> and '
-            'capacitance <span class="tex">C = 4.7\\text{ μF}</span>.</p>'
-            "</article>"
-        )
-        self.assert_advisory_warning(fragment, "KaTeX strict")
-        built = self.build_html(fragment, title="T", subtitle="", lang="en", mode="notes")
-        report = self.verify_report(built)
-        self.assertEqual(report.errors, ())
-        self.assertTrue(report.passed())
-        self.assertFalse(report.passed(strict=True))
-        self.assertEqual(len(report.warnings), 2)
-        self.assertIn("[unknownSymbol, symbolNotInFont]", report.warnings[1])
-        self.assertIn("(+1 more)", report.warnings[1])
-
-    def test_rejects_rtl_inside_katex(self) -> None:
-        fragment = '<article class="card"><span class="tex">x = \\text{سلام}</span></article>'
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("RTL/Persian", res.stderr)
-        built = self.build_html(fragment, title="T", subtitle="", lang="fa", mode="notes")
-        report = self.verify_report(built)
-        self.assertFalse(report.passed())
-        self.assertFalse(report.passed(strict=True))
-        self.assertTrue(any("RTL/Persian" in err for err in report.errors))
-        self.assertEqual(report.warnings, ())
-
-    def test_rejects_unescaped_angle_bracket_in_math(self) -> None:
-        for snippet in ('<span class="tex">P(Z < 1)</span>', '<span class="tex">a <template> b</span>'):
-            with self.subTest(snippet=snippet):
-                fragment = f'<article class="card">{snippet}</article>'
-                res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-                self.assertNotEqual(res.returncode, 0)
-
-    def test_warns_on_unicode_math_hack_in_prose(self) -> None:
-        fragment = (
-            '<article class="card">'
-            '<p>Charge is 10⁻¹⁹ C and half is ½.</p>'
-            '<span class="tex">q = 1</span>'
-            "</article>"
-        )
-        self.assert_advisory_warning(fragment, "Unicode math")
-        built = self.build_html(fragment, title="T", subtitle="", lang="en", mode="notes")
-        report = self.verify_report(built)
-        self.assertEqual(report.errors, ())
-        self.assertEqual(len(report.warnings), 1)
-        self.assertIn("4", report.warnings[0])
-
     def test_ignores_unicode_math_in_non_prose_and_skips_template_math(self) -> None:
         fragment = """
         <article class="card">
@@ -338,7 +557,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             <p>Template superscript 10⁻⁶</p>
             <span class="tex">${invalid_latex_template_placeholder</span>
           </template>
-          <div class="circuit-box">
+          <div class="diagram-box">
             <svg viewBox="0 0 200 80">
               <text x="100" y="40" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">m²</text>
             </svg>
@@ -349,112 +568,11 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
-    def test_rejects_invalid_latex_syntax(self) -> None:
-        fragment = '<article class="card"><span class="tex">\\dfrac{1}{</span></article>'
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("KaTeX parse failures", res.stderr)
-
-    def test_bundled_shell_preserves_readability_floor_and_relation_first_reflow(self) -> None:
-        built = self.build_html(
-            '<article class="card"><span class="tex">x = 1</span></article>',
-            title="Shell Integrity",
-            subtitle="",
-            lang="en",
-            mode="notes",
-        )
-        self.assertIn("data:font/woff2;base64,", built)
-        self.assertIn('font-family: "Vazirmatn"', built)
-        self.assertIn("0.92em", built)
-        self.assertIn(".math-seg", built)
-
-    def test_runtime_verifier_does_not_require_internal_shell_tokens(self) -> None:
-        built = self.build_html(
-            '<article class="card"><span class="tex">x = 1</span></article>',
-            title="Refactored Shell",
-            subtitle="",
-            lang="en",
-            mode="notes",
-        )
-        refactored = built.replace("0.92em", "0.94em").replace(".math-seg", ".reflow-seg")
-        report = self.verify_report(refactored)
-        self.assertEqual(report.errors, ())
-        self.assertEqual(report.warnings, ())
-
-    def test_dark_mode_uses_theme_diagram_surface_and_dark_controls(self) -> None:
-        built = self.build_html(
-            '<article class="card"><span class="tex">x = 1</span></article>',
-            title="Dark Test",
-            subtitle="",
-            lang="en",
-            mode="notes",
-        )
-        self.assertIn("--diagram-bg:", built)
-        self.assertIn("background: var(--diagram-bg);", built)
-        self.assertIn("@media not print", built)
-        self.assertIn('html[data-theme="dark"] .search-box input', built)
-        self.assertIn("color-scheme: dark;", built)
-
-    def test_valid_theme_aware_svg_passes_verification(self) -> None:
-        fragment = """
-        <article class="card">
-          <span class="tex">F = k q_1 q_2 / r^2</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 400 160" role="img" aria-label="Force diagram">
-              <rect x="20" y="20" width="140" height="44" rx="8" fill="var(--surface-2)" stroke="var(--primary)" stroke-width="2"/>
-              <text x="90" y="47" text-anchor="middle" direction="rtl" font-size="13" fill="currentColor">بار اول</text>
-              <line x1="160" y1="42" x2="260" y2="42" stroke="var(--accent)" stroke-width="2"/>
-              <text x="210" y="28" text-anchor="middle" direction="ltr" font-size="13" fill="var(--accent)">F12</text>
-              <circle cx="300" cy="42" r="10" fill="var(--danger)"/>
-              <text x="300" y="74" text-anchor="middle" direction="ltr" font-size="13" fill="var(--danger)">+q2</text>
-            </svg>
-          </div>
-        </article>
-        """
-        res = self.build_and_verify(fragment, title="SVG OK", subtitle="", lang="fa", mode="notes")
-        self.assertEqual(res.returncode, 0, msg=res.stderr)
-
-    def test_rejects_svg_without_viewbox(self) -> None:
-        fragment = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg width="300" height="120">
-              <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)" stroke-width="2"/>
-            </svg>
-          </div>
-        </article>
-        """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("viewBox", res.stderr)
-
-    def test_warns_on_svg_dark_mode_contrast_traps(self) -> None:
-        cases = [
-            ("hex black", '<rect x="10" y="10" width="80" height="40" fill="#000"/>'),
-            ("slate near-black inline style", '<text x="70" y="45" style="fill: #0f172a">Box</text>'),
-            ("named black", '<line x1="10" y1="20" x2="90" y2="20" stroke="black"/>'),
-            ("rgb near-black", '<circle cx="50" cy="50" r="10" fill="rgb(15, 23, 42)"/>'),
-            ("hsl near-black", '<circle cx="50" cy="50" r="10" fill="hsl(220, 40%, 8%)"/>'),
-            ("hex white", '<rect x="10" y="10" width="80" height="40" fill="#ffffff"/>'),
-            ("near-white slate-50", '<rect x="10" y="10" width="80" height="40" fill="#f8fafc"/>'),
-            ("named white", '<text x="70" y="45" fill="white">Label</text>'),
-            ("named snow", '<rect x="10" y="10" width="80" height="40" fill="snow"/>'),
-        ]
-        for label, body_svg in cases:
-            with self.subTest(case=label):
-                fragment = (
-                    '<article class="card"><span class="tex">x = 1</span>'
-                    f'<div class="circuit-box"><svg viewBox="0 0 200 100">{body_svg}</svg></div>'
-                    "</article>"
-                )
-                self.assert_advisory_warning(fragment, "dark-mode contrast")
-
     def test_allows_modern_css_svg2_colors_domain_palettes_and_scoped_svg_styles(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">R = 4.7\\text{ k}\\Omega</span>
-          <div class="circuit-box">
+          <div class="diagram-box">
             <svg viewBox="0 0 360 160">
               <style>
                 .wire { stroke: #111; }
@@ -490,35 +608,11 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
-    def test_warns_on_svg_persian_text_with_ltr_direction(self) -> None:
-        cases = [
-            (
-                "direct attribute",
-                '<svg viewBox="0 0 360 120"><text x="180" y="60" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">مواد ترد (e &lt; 0.05)</text></svg>',
-            ),
-            (
-                "inherited from svg",
-                '<svg viewBox="0 0 360 120" direction="ltr"><g><text x="180" y="60" fill="currentColor">نیروی برشی</text></g></svg>',
-            ),
-            (
-                "inherited inline style on g into tspan",
-                '<svg viewBox="0 0 360 120"><g style="direction: ltr"><text x="180" y="60" fill="currentColor"><tspan>ولتاژ</tspan></text></g></svg>',
-            ),
-            (
-                "tail text after ltr tspan inside ltr text",
-                '<svg viewBox="0 0 360 120"><text x="180" y="60" direction="ltr" fill="currentColor"><tspan>V = 5V</tspan> ولت</text></svg>',
-            ),
-        ]
-        for label, svg in cases:
-            with self.subTest(case=label):
-                fragment = f'<article class="card"><span class="tex">x = 1</span><div class="circuit-box">{svg}</div></article>'
-                self.assert_advisory_warning(fragment, 'direction="ltr"', lang="fa")
-
     def test_allows_inherited_rtl_mixed_tspan_and_hidden_or_def_svg_text(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">F = ma</span>
-          <div class="circuit-box">
+          <div class="diagram-box">
             <svg viewBox="0 0 360 140" direction="ltr">
               <defs>
                 <text x="10" y="10" direction="ltr">تعریف مخفی</text>
@@ -550,7 +644,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         fragment = """
         <article class="card">
           <span class="tex">F_{\\text{net}} = m a</span>
-          <div class="circuit-box">
+          <div class="diagram-box">
             <svg viewBox="0 0 360 160">
               <style>.lbl { font-size: 85%; }</style>
               <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
@@ -577,7 +671,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         fragment = """
         <article class="card">
           <span class="tex">y = f(x)</span>
-          <div class="circuit-box">
+          <div class="diagram-box">
             <svg viewBox="0 0 360 180">
               <g transform="translate(40, 20)">
                 <line x1="20" y1="130" x2="280" y2="130" stroke="var(--muted)" stroke-width="1.5"/>
@@ -596,37 +690,8 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
-    def test_rejects_svg_invalid_viewbox_units_and_malformed_xml(self) -> None:
-        for vb_val in ("0 0 300px 120px", "0 0 0 120", "0 0 300 -10"):
-            with self.subTest(viewBox=vb_val):
-                bad_vb = f"""
-                <article class="card">
-                  <span class="tex">x = 1</span>
-                  <div class="circuit-box">
-                    <svg viewBox="{vb_val}">
-                      <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)"/>
-                    </svg>
-                  </div>
-                </article>
-                """
-                res_vb = self.build_and_verify(bad_vb, title="T", subtitle="", lang="en", mode="notes")
-                self.assertNotEqual(res_vb.returncode, 0)
-                self.assertIn("viewBox", res_vb.stderr)
-
-        bad_xml = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 300 120"><line x1="10" y1="60" x2="290" y2="60"></svg>
-          </div>
-        </article>
-        """
-        res_xml = self.build_and_verify(bad_xml, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res_xml.returncode, 0)
-        self.assertIn("malformed XML", res_xml.stderr)
-
-    def test_html_aware_svg_extraction_handles_nested_svgs_templates_scripts_and_unclosed(self) -> None:
-        valid_nested_and_ignored = """
+    def test_allows_nested_svgs_and_ignores_svg_in_scripts_templates_and_comments(self) -> None:
+        fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
           <!-- <svg><broken></svg> -->
@@ -636,7 +701,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           <template>
             <svg><unclosed></svg>
           </template>
-          <div class="circuit-box">
+          <div class="diagram-box">
             <svg viewBox="0 0 320 140">
               <svg x="10" y="10" width="80" height="80">
                 <circle cx="40" cy="40" r="20" fill="var(--primary)"/>
@@ -648,43 +713,15 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(valid_nested_and_ignored, title="T", subtitle="", lang="en", mode="notes")
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("ALL CHECKS PASSED.", res.stdout)
-
-        unclosed_svg = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 200 100"><rect x="10" y="10" width="50" height="30" fill="var(--primary)"/>
-          </div>
-        </article>
-        """
-        res_unclosed = self.build_and_verify(unclosed_svg, title="T", subtitle="", lang="en", mode="notes")
-        self.assertEqual(res_unclosed.returncode, 1)
-        self.assertIn("malformed XML", res_unclosed.stderr)
-
-        bad_nested_vb = """
-        <article class="card">
-          <span class="tex">x = 1</span>
-          <div class="circuit-box">
-            <svg viewBox="0 0 300 120">
-              <svg x="10" y="10" viewBox="0 0 80px 80px">
-                <circle cx="40" cy="40" r="20" fill="var(--primary)"/>
-              </svg>
-            </svg>
-          </div>
-        </article>
-        """
-        res_nested_vb = self.build_and_verify(bad_nested_vb, title="T", subtitle="", lang="en", mode="notes")
-        self.assertEqual(res_nested_vb.returncode, 1)
-        self.assertIn("viewBox", res_nested_vb.stderr)
 
     def test_valid_svg_html5_entities_and_rtl_anchor_pass(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
-          <div class="circuit-box">
+          <div class="diagram-box">
             <svg viewBox="0 0 360 140">
               <line x1="40" y1="70" x2="320" y2="70" stroke="var(--muted)" stroke-width="1.5"/>
               <text x="180" y="69" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">2 &times; 45&deg;</text>
@@ -695,6 +732,177 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         """
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_tier2_full_starter_pattern_fragments_pass_with_zero_warnings(self) -> None:
+        guide_fragment = """
+        <section id="tab-summary" class="tab-panel active">
+          <nav class="toc">
+            <div class="toc-title">Quick Contents</div>
+            <div class="toc-links"><a href="#sec-1">1. Ohm's Law</a></div>
+          </nav>
+          <article class="card searchable" id="sec-1">
+            <div class="card-header">
+              <h2>1. Ohm's Law</h2>
+              <span class="source-tag">Pages 1–3</span>
+            </div>
+            <div class="def-box"><p>Voltage equals current times resistance: <span class="tex">V = I R</span>.</p></div>
+            <div class="note-box"><p>Exam tip: always check unit prefixes.</p></div>
+            <div class="diagram-box">
+              <svg viewBox="0 0 240 80">
+                <rect x="20" y="20" width="80" height="40" fill="var(--surface-2)" stroke="var(--primary)"/>
+                <text x="60" y="45" text-anchor="middle" fill="currentColor">R</text>
+              </svg>
+            </div>
+            <table class="resp-table">
+              <thead><tr><th>Quantity</th><th>Formula</th></tr></thead>
+              <tbody><tr><td class="nowrap-cell" data-label="Quantity">Power</td><td data-label="Formula"><span class="tex">P = V I</span></td></tr></tbody>
+            </table>
+          </article>
+        </section>
+        <section id="tab-cheat" class="tab-panel">
+          <div class="cheat-grid">
+            <div class="cheat-card teal searchable">
+              <h3>Circuits <span class="badge badge-teal">Ch 1</span></h3>
+              <div class="formula-row"><span>Ohm</span><span class="tex">V = I R</span></div>
+            </div>
+          </div>
+        </section>
+        <section id="tab-qa" class="tab-panel">
+          <div class="qa-toolbar">
+            <div class="filter-group"><button class="filter-btn active" type="button" data-qfilter="all">All</button></div>
+            <div class="filter-group"><span id="quizScore" class="quiz-score" data-label="Mastery">Mastery: 0 / 1</span></div>
+          </div>
+          <div class="qa-section" data-qtype="calc">
+            <div class="qa-item searchable">
+              <div class="qa-top"><div class="qa-q">1. Find <span class="tex">V</span> when <span class="tex">I = 2</span> and <span class="tex">R = 5</span>.</div></div>
+              <button class="toggle-ans-btn" type="button" onclick="toggleAnswer(this)">Show Answer</button>
+              <div class="qa-a ans-hidden">
+                <p><span class="tex">V = 10</span></p>
+                <div class="quiz-actions">
+                  <button class="quiz-mark-btn got-it" type="button" onclick="markQuizItem(this, 'mastered')">Got it</button>
+                  <button class="quiz-mark-btn review" type="button" onclick="markQuizItem(this, 'review')">Review</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+        """
+        notes_fragment = """
+        <nav class="toc">
+          <div class="toc-title">Contents</div>
+          <div class="toc-links"><a href="#sec-1">1. Decay</a></div>
+        </nav>
+        <article class="card searchable" id="sec-1">
+          <div class="card-header"><h2>1. Exponential Decay</h2><span class="badge">Lecture 1</span></div>
+          <div class="formula-block tex-block">N(t) = N_0 \\exp\\!\\left(-\\dfrac{t}{\\tau}\\right)</div>
+          <p class="exp-note">Note: <span class="tex">\\exp(u)</span> is the same as <span class="tex">e^u</span>.</p>
+          <div class="example-block searchable">
+            <p><strong>Example 1:</strong> Evaluate at <span class="tex">t = \\tau</span>.</p>
+            <details class="solution">
+              <summary>Step-by-step Solution</summary>
+              <div class="solution-body"><p><span class="tex">N(\\tau) = N_0 e^{-1}</span>.</p></div>
+            </details>
+          </div>
+        </article>
+        """
+        for mode, frag in (("guide", guide_fragment), ("notes", notes_fragment)):
+            with self.subTest(mode=mode):
+                res = self.build_and_verify(
+                    frag, title="Tier 2", subtitle="Ch 1", lang="en", mode=mode, strict=True
+                )
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                self.assertIn("ALL CHECKS PASSED.", res.stdout)
+
+    def test_tier3_creative_extension_fragment_passes_with_zero_errors(self) -> None:
+        fragment = """
+        <style>
+          .lab-panel { padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
+          @media not print {
+            html[data-theme="dark"] .lab-panel { background: color-mix(in srgb, var(--primary) 10%, var(--surface)); }
+          }
+        </style>
+        <section id="tab-summary" class="tab-panel active">
+          <article class="card"><h2>Overview</h2><p><span class="tex">V = I R</span></p></article>
+        </section>
+        <section id="tab-cheat" class="tab-panel"><p>Cheat</p></section>
+        <section id="tab-qa" class="tab-panel"><p>QA</p></section>
+        <section id="tab-lab" class="tab-panel" data-tab-label="4. Interactive Lab">
+          <div class="lab-panel">
+            <span id="lab-eq" class="tex">P = I^2 R</span>
+            <div class="diagram-box">
+              <svg viewBox="0 0 240 80">
+                <rect x="20" y="20" width="200" height="40" fill="color-mix(in srgb, var(--accent) 18%, transparent)" stroke="light-dark(#1e293b, #e2e8f0)"/>
+              </svg>
+            </div>
+          </div>
+        </section>
+        <script>
+          document.addEventListener('study-theme-change', () => {
+            window.StudyEngine.reflowMath(document.getElementById('tab-lab'));
+          });
+        </script>
+        """
+        res = self.build_and_verify(fragment, title="Tier 3", subtitle="Lab", lang="en", mode="guide")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
+
+
+class BundlerExtensionAndShellIntegrityTests(SkillTestBase):
+    """Suite 4: Bundled Shell Integrity, Bundler Extension Seams, Runtime DOM, and Contract Hygiene."""
+
+    def test_bundled_shell_preserves_readability_floor_and_relation_first_reflow(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Shell Integrity",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        self.assertIn("data:font/woff2;base64,", built)
+        self.assertIn('font-family: "Vazirmatn"', built)
+        self.assertIn("KaTeX_Main", built)
+        self.assertIn("0.92em", built)
+        self.assertIn(".math-seg", built)
+
+    def test_runtime_verifier_does_not_require_internal_shell_tokens(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Refactored Shell",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        refactored = built.replace("0.92em", "0.94em").replace(".math-seg", ".reflow-seg")
+        report = self.verify_report(refactored)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(report.warnings, ())
+
+    def test_dark_mode_theme_contract_and_print_isolation(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Dark Test",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        self.assertIn("--diagram-bg:", built)
+        self.assertIn("@media not print", built)
+        self.assertIn("color-scheme: dark;", built)
+
+        data = self.run_dom_script(
+            built,
+            """
+            const initial = document.documentElement.getAttribute('data-theme');
+            window.StudyEngine.setTheme('dark');
+            const afterDark = document.documentElement.getAttribute('data-theme');
+            window.StudyEngine.setTheme('light');
+            const afterLight = document.documentElement.getAttribute('data-theme');
+            return { initial, afterDark, afterLight };
+            """,
+        )
+        self.assertEqual(data["initial"], "light")
+        self.assertEqual(data["afterDark"], "dark")
+        self.assertEqual(data["afterLight"], "light")
 
     def test_bundler_hoists_styles_and_relocates_executable_scripts(self) -> None:
         fragment = """
@@ -719,7 +927,6 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         main = built.split('<main class="container">', 1)[1].split("</main>", 1)[0]
         after_main = built.split("</main>", 1)[1]
 
-        # Non-SVG/non-template <style> hoisted into <head> after base shell CSS in order
         self.assertIn('<style id="top-style">.top-custom { padding: 4px; }</style>', head)
         self.assertIn('<style media="screen">.nested-custom { color: var(--primary); }</style>', head)
         self.assertLess(head.index(".circuit-box"), head.index("top-style"))
@@ -727,7 +934,6 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertNotIn("top-custom", main)
         self.assertNotIn("nested-custom", main)
 
-        # SVG <style>, <template>, and application/json <script> stay in <main>
         self.assertIn(".svg-local", main)
         self.assertNotIn(".svg-local", head)
         self.assertIn(".tpl-css", main)
@@ -736,7 +942,6 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertIn('<script type="application/json" id="widget-data">{"n": 42}</script>', main)
         self.assertNotIn('id="widget-data"', after_main)
 
-        # Executable <script> blocks relocated after katex & study-engine in original order
         self.assertNotIn("window.__order", main)
         self.assertIn('<script data-order="1">window.__order = [1];</script>', after_main)
         self.assertIn('<script data-order="2">window.__order.push(2);</script>', after_main)
@@ -772,6 +977,13 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertIn('<button class="tab-btn active" type="button" data-tab="overview">Overview</button>', header_two)
         self.assertIn('<button class="tab-btn" type="button" data-tab="deep_dive">Deep Dive</button>', header_two)
         self.assertNotIn('data-tab="summary"', header_two)
+
+        fallback_fragment = '<article class="card"><p><span class="tex">z = 3</span></p></article>'
+        built_fallback = self.build_html(fallback_fragment, title="Fallback", subtitle="", lang="en", mode="guide")
+        header_fallback = built_fallback.split("<header>", 1)[1].split("</header>", 1)[0]
+        self.assertIn('<button class="tab-btn active" type="button" data-tab="summary">1. Summary</button>', header_fallback)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="cheat">2. Formula Sheet</button>', header_fallback)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="qa">3. Practice &amp; Quiz</button>', header_fallback)
 
     def test_bundler_generalized_bcp47_lang_and_dir_override(self) -> None:
         frag = '<article class="card"><p><span class="tex">E = mc^2</span></p></article>'
@@ -819,27 +1031,6 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
 
-    def run_dom_script(
-        self,
-        built_html: str,
-        js_body: str,
-        *,
-        layout_hook_js: str = "null",
-    ) -> dict:
-        with tempfile.TemporaryDirectory() as tmp:
-            html_path = Path(tmp) / "doc.html"
-            html_path.write_text(built_html, encoding="utf-8")
-            script = (
-                f"const {{ loadBuiltHtml }} = require({str(DOM_HARNESS)!r});\n"
-                f"const layoutHook = {layout_hook_js};\n"
-                f"const {{ window, document }} = loadBuiltHtml({str(html_path)!r}, {{ layoutHook }});\n"
-                f"const result = (() => {{\n{js_body}\n}})();\n"
-                f"console.log(JSON.stringify(result));\n"
-            )
-            res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
-            self.assertEqual(res.returncode, 0, msg=f"Node DOM test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
-            return json.loads(res.stdout)
-
     def test_runtime_study_engine_api_dynamic_math_and_theme_events(self) -> None:
         fragment = """
         <article class="card">
@@ -868,15 +1059,13 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             const initialHasKatex = Boolean(eq.querySelector('.katex'));
             const initialLatex = eq.dataset.latex;
 
-            // Simulate slider update replacing textContent on an already-rendered .tex element
             eq.textContent = 'y = 5x + 1';
             const renderedCount = window.StudyEngine.renderMath(eq, { reflow: true });
             const updatedHasKatex = Boolean(eq.querySelector('.katex'));
             const updatedLatex = eq.dataset.latex;
 
-            // Theme API + event firing only on real changes
             window.StudyEngine.setTheme('dark');
-            window.StudyEngine.setTheme('dark'); // duplicate no-op
+            window.StudyEngine.setTheme('dark');
             window.StudyEngine.toggleTheme();
             const finalTheme = window.StudyEngine.getTheme();
 
@@ -925,15 +1114,12 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             const owner = el.closest('.tex, .tex-block') || el;
             const scale = parseFloat(owner.style.fontSize) || 1.12;
             if (owner.id === 'cap-eq') {
-              // At 1.05em: 328.1 > 316; fits at 0.98em: 306.25 <= 316
               return 350 * (scale / 1.12);
             }
             if (owner.id === 'emergency-fit') {
-              // Indivisible: overflows at 0.92em (~335 > 316) even with allow-bin-break, fits at 0.85em (~309 <= 316)
               return 408 * (scale / 1.12);
             }
             if (owner.id === 'wide-matrix') {
-              // Huge indivisible matrix: still > 316 even at 0.82em (~410 > 316)
               return 560 * (scale / 1.12);
             }
             return 100;
@@ -1009,17 +1195,14 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             const innerPanel = document.getElementById('inner-panel');
             const autoActivatedOverview = overview.classList.contains('active');
 
-            // Clicking custom inner .tab-btn must NOT deactivate top-level #tab-overview
             innerBtn.click();
             const overviewActiveAfterInnerClick = overview.classList.contains('active');
 
-            // Clicking header QA tab switches top-level tabs without wiping innerPanel.active
             document.querySelector('header .tab-btn[data-tab="qa"]').click();
             const qaActive = qa.classList.contains('active');
             const overviewInactive = !overview.classList.contains('active');
             const innerPanelStillActive = innerPanel.classList.contains('active');
 
-            // Filter to needs-review, search "Gauss", then clear search
             document.getElementById('filter-review').click();
             const q1 = document.getElementById('q1');
             const q2 = document.getElementById('q2');
@@ -1031,11 +1214,9 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             const q2StillFilteredAfterSearchClear = q2.classList.contains('hidden-by-filter');
             const q1VisibleAfterSearchClear = !q1.classList.contains('hidden-by-filter') && !q1.classList.contains('hidden-by-search');
 
-            // Marking q1 mastered keeps it visible until re-filtered
             document.getElementById('mark-q1').click();
             const q1VisibleAfterMark = !q1.classList.contains('hidden-by-filter') && q1.classList.contains('mastered');
 
-            // Localized English fallback labels when data-show-label / data-hide-label omitted
             const btn1 = document.getElementById('ans-btn-1');
             btn1.click();
             const openLabel = btn1.textContent;
@@ -1066,6 +1247,21 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertTrue(data["q1VisibleAfterMark"])
         self.assertEqual(data["openLabel"], "Hide Answer")
         self.assertEqual(data["closedLabel"], "Show Answer")
+
+    def test_authoring_contract_entrypoint_is_concise_and_delegates_token_catalog(self) -> None:
+        skill_text = SKILL_MD.read_text(encoding="utf-8")
+        contract_text = CONTRACT_MD.read_text(encoding="utf-8")
+
+        self.assertLessEqual(len(skill_text.splitlines()), 70)
+        self.assertIn("references/html-contract.md", skill_text)
+        self.assertNotIn("--surface-2", skill_text)
+        self.assertNotIn("omit SVG if too dense", skill_text)
+
+        self.assertIn("Tier 1", contract_text)
+        self.assertIn("Tier 2", contract_text)
+        self.assertIn("Tier 3", contract_text)
+        self.assertIn("--diagram-bg", contract_text)
+        self.assertIn("window.StudyEngine", contract_text)
 
 
 if __name__ == "__main__":
