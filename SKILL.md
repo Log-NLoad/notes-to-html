@@ -48,8 +48,8 @@ Read [html-contract.md](references/html-contract.md) for exact markup classes an
      --lang <fa|en> \
      --mode <guide|notes>
    ```
-2. Run the mandatory verification gate via [verify_html.py](scripts/verify_html.py) (self-containment, math/RTL hygiene, SVG theme/layout, and Node strict KaTeX validation):
+2. Run the mandatory verification gate via [verify_html.py](scripts/verify_html.py) (hard invariants for offline self-containment, math/RTL integrity, KaTeX syntax, and SVG XML/`viewBox`, plus non-blocking advisory lint warnings; pass `--strict` to fail on advisory warnings):
    ```bash
    python3 <skill-dir>/scripts/verify_html.py <output.html>
    ```
-3. Fix every reported error and re-run `verify_html.py` until all checks pass, then remove any temporary fragment files.
+3. Fix every reported blocking error, review any advisory warnings, and re-run `verify_html.py` until verification passes (`ALL CHECKS PASSED` or `PASSED WITH WARNINGS`), then remove any temporary fragment files.

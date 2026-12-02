@@ -11,7 +11,7 @@ An agent skill and offline bundler for converting class notes, whiteboard pictur
 - **Relation-First Mobile Math Reflow:** Renders block math with `displayMode: false` + `\displaystyle`, groups tokens at relational operators (`=`, `\implies`, `\to`, `<`, `>`), gently scales down only when needed (hard `0.92em` readability floor), and falls back to `+`/`-` wrapping only on segments that still exceed viewport width—eliminating horizontal scrolling on narrow phone screens.
 - **Legible Powers & Fractions:** Uses `\dfrac` and `\exp\!\left(...\right)` (paired with an automatic $\exp(u) = e^u$ clarity note check) plus minimum `.reset-size6` exponent/subscript scale floors (`0.78em` / `0.70em`).
 - **Interactive & Print-Ready:** Collapsible solutions, self-quiz/flashcard recall tracker, light/dark theme toggle, responsive mobile card-tables (`table.resp-table`), inline SVGs, and auto-expanded `@media print` styling.
-- **Strict Build & Verification Gate:** Node.js strict KaTeX parsing (`throwOnError: true, strict: "error"`), RTL/LTR math boundary checks, SVG theme-variable & layout readability checks, HTML escape checks, and self-containment checks.
+- **Two-Tier Build & Verification Gate:** Blocking hard invariants (offline self-containment, stray control chars, HTML math escaping, RTL/LTR math boundaries, Node.js KaTeX syntax validation with `throwOnError: true`, and SVG XML/`viewBox`) paired with non-blocking advisory lint warnings (KaTeX strict notices, math-free notice, `\exp` clarity note, prose Unicode math hacks, and SVG theme/layout hints), promotable to errors on demand via `--strict`.
 
 ## Repository Structure
 
@@ -60,6 +60,8 @@ python3 scripts/build_html.py \
   --mode guide
 
 python3 scripts/verify_html.py study-guide.html
+# Or promote advisory lint warnings to blocking errors:
+python3 scripts/verify_html.py --strict study-guide.html
 ```
 
 ## Running Tests

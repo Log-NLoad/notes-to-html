@@ -1,6 +1,6 @@
 # 0002: Dark-Mode SVG Theme Contract and Static Geometry Gate
 
-status: accepted
+status: superseded by ADR-0003
 
 We use a low-glare Deep Slate dark palette with a dark `--diagram-bg` surface in `assets/study-shell.css`, require inline `<svg>` elements to style all colors via `currentColor` or theme CSS variables (rejecting hardcoded hex/rgb/named colors in `scripts/verify_html.py`), and enforce static SVG geometry checks (`viewBox`, text-to-text overlap, `viewBox` clipping, Persian `direction="ltr"` misuse, text-to-line collision, and filled-`<rect>` overflow) with relaxed grazing margins.
 

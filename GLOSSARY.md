@@ -47,3 +47,7 @@ _Avoid_: Static answer key
 **Session Mini-Grill**:
 A bounded 1–3 round alignment interview run at the start of a skill invocation to confirm Session Scope, language, mode, and optional interactive features.
 _Avoid_: Blind generation
+
+**Document Verification Tier**:
+The two-level severity classification separating blocking structural invariants from non-blocking advisory lint hints so weaker-model quality checks never reject valid documents.
+_Avoid_: Flat error list, hard guardrail, blocking warning

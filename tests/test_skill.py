@@ -1,5 +1,7 @@
 """Smoke tests for scripts/build_html.py and scripts/verify_html.py."""
 
+import contextlib
+import io
 import subprocess
 import sys
 import tempfile
@@ -9,6 +11,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = ROOT / "scripts" / "build_html.py"
 VERIFY_SCRIPT = ROOT / "scripts" / "verify_html.py"
+if str(ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(ROOT / "scripts"))
+
+import verify_html  # noqa: E402
 
 
 class NotesToHtmlSkillTests(unittest.TestCase):
@@ -44,17 +50,124 @@ class NotesToHtmlSkillTests(unittest.TestCase):
             return out_path.read_text(encoding="utf-8")
 
     def build_and_verify(
-        self, fragment: str, *, title: str, subtitle: str, lang: str, mode: str
+        self, fragment: str, *, title: str, subtitle: str, lang: str, mode: str, strict: bool = False
     ) -> subprocess.CompletedProcess[str]:
         built = self.build_html(fragment, title=title, subtitle=subtitle, lang=lang, mode=mode)
         with tempfile.TemporaryDirectory() as tmp:
             out_path = Path(tmp) / "output.html"
             out_path.write_text(built, encoding="utf-8")
+            cmd = [sys.executable, str(VERIFY_SCRIPT)]
+            if strict:
+                cmd.append("--strict")
+            cmd.append(str(out_path))
             return subprocess.run(
-                [sys.executable, str(VERIFY_SCRIPT), str(out_path)],
+                cmd,
                 capture_output=True,
                 text=True,
             )
+
+    def verify_report(self, built_html: str) -> verify_html.VerificationReport:
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "output.html"
+            out_path.write_text(built_html, encoding="utf-8")
+            return verify_html.verify_file(out_path)
+
+    def assert_advisory_warning(
+        self, fragment: str, expected_text: str, *, title: str = "T", subtitle: str = "", lang: str = "en", mode: str = "notes"
+    ) -> None:
+        res = self.build_and_verify(fragment, title=title, subtitle=subtitle, lang=lang, mode=mode)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("PASSED WITH WARNINGS", res.stdout)
+        self.assertIn("ADVISORY WARNINGS:", res.stderr)
+        self.assertIn(expected_text, res.stderr)
+
+        strict_res = self.build_and_verify(
+            fragment, title=title, subtitle=subtitle, lang=lang, mode=mode, strict=True
+        )
+        self.assertEqual(strict_res.returncode, 1)
+        self.assertIn("ADVISORY WARNINGS:", strict_res.stderr)
+        self.assertIn(expected_text, strict_res.stderr)
+        self.assertIn("VERIFICATION FAILED (strict mode)", strict_res.stderr)
+
+    def test_rejects_external_auto_loaded_resources_and_css_imports(self) -> None:
+        cases = [
+            ("script src", '<script src="https://cdn.example.com/lib.js"></script>'),
+            ("stylesheet link", '<link rel="stylesheet" href="https://cdn.example.com/app.css" />'),
+            ("protocol-relative img", '<img src="//cdn.example.com/diagram.png" alt="d" />'),
+            ("iframe src", '<iframe src="https://example.com/embed"></iframe>'),
+            ("source srcset", '<picture><source srcset="https://cdn.example.com/a.webp 1x" /></picture>'),
+            ("comma-adjacent srcset", '<img srcset="local.png,https://cdn.example.com/b.png" alt="d" />'),
+            ("video poster", '<video poster="https://cdn.example.com/thumb.jpg"></video>'),
+            ("css @import", '<style>@import url("https://fonts.googleapis.com/css2?family=Inter");</style>'),
+            ("css @import tight quote", '<style>@import"https://fonts.googleapis.com/css2?family=Inter";</style>'),
+            ("css @import comment", '<style>@import/*c*/"https://fonts.googleapis.com/css2?family=Inter";</style>'),
+            ("css url()", '<style>.bg { background-image: url(https://cdn.example.com/bg.png); }</style>'),
+            ("css url() quoted space", '<style>.bg { background-image: url(" https://cdn.example.com/bg.png"); }</style>'),
+            ("inline style url()", '<div style="background: url(\'https://cdn.example.com/x.png\')"></div>'),
+        ]
+        for label, snippet in cases:
+            with self.subTest(case=label):
+                fragment = f'<article class="card"><span class="tex">x = 1</span>{snippet}</article>'
+                res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+                self.assertEqual(res.returncode, 1, msg=f"Expected failure for {label}; stdout={res.stdout}")
+                self.assertIn("VERIFICATION FAILED:", res.stderr)
+
+    def test_allows_clickable_external_links_metadata_and_script_url_strings(self) -> None:
+        fragment = """
+        <article class="card">
+          <link rel="canonical" href="https://example.edu/lecture-1" />
+          <link rel="license" href="https://opensource.org/licenses/MIT" />
+          <p>Read more on <a href="https://en.wikipedia.org/wiki/Normal_distribution">Wikipedia</a>.</p>
+          <p><span class="tex">x = 1</span></p>
+          <img src="data:image/png;base64,iVBORw0KGgo=" alt="inline" />
+          <style>
+            /* @import url("https://fonts.googleapis.com/css2"); background: url(https://cdn.example.com/a.png); */
+            .note-box { padding: 4px; }
+          </style>
+          <script>
+            const exampleTag = '<script src="https://cdn.example.com/demo.js"><\\/script>';
+            const exampleLink = '<link rel="stylesheet" href="https://cdn.example.com/demo.css">';
+          </script>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
+
+    def test_rejects_stray_ascii_control_character(self) -> None:
+        fragment = '<article class="card"><span class="tex">\x0crac{1}{2}</span></article>'
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 1)
+        self.assertIn("stray ASCII control", res.stderr)
+
+    def test_warns_on_math_free_conceptual_notes(self) -> None:
+        fragment = """
+        <article class="card searchable">
+          <div class="card-header"><h2>Cell Biology Overview</h2><span class="badge">Lecture 1</span></div>
+          <p>Mitochondria synthesize ATP via oxidative phosphorylation.</p>
+        </article>
+        """
+        self.assert_advisory_warning(fragment, "No .tex or .tex-block")
+
+    def test_verify_file_returns_pure_frozen_report_without_stdout(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Report Test",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        stdout_buf = io.StringIO()
+        with contextlib.redirect_stdout(stdout_buf):
+            report = self.verify_report(built)
+        self.assertEqual(stdout_buf.getvalue(), "")
+        self.assertIsInstance(report, verify_html.VerificationReport)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(report.warnings, ())
+        self.assertTrue(report.passed())
+        self.assertTrue(report.passed(strict=True))
+        with self.assertRaises(AttributeError):
+            report.errors = ("mutated",)  # type: ignore[misc]
 
     def test_persian_guide_mode_passes_verification(self) -> None:
         fragment = """
@@ -114,34 +227,147 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
-    def test_rejects_exp_without_clarifying_note(self) -> None:
+    def test_warns_on_exp_without_clarifying_note(self) -> None:
         fragment = '<article class="card"><div class="formula-block tex-block">\\exp(-x^2)</div></article>'
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("exp(u) = e^u", res.stderr)
+        self.assert_advisory_warning(fragment, "exp(u) = e^u")
+
+    def test_warns_when_exp_and_e_power_appear_far_apart(self) -> None:
+        filler = "This paragraph discusses unrelated mechanical equilibrium and boundary conditions. " * 4
+        fragment = (
+            f'<article class="card">'
+            f'<div class="formula-block tex-block">\\exp(-x^2)</div>'
+            f'<p>{filler}</p>'
+            f'<p>Later in another section we integrate <span class="tex">e^t</span>.</p>'
+            f"</article>"
+        )
+        self.assert_advisory_warning(fragment, "exp(u) = e^u")
+
+    def test_accepts_natural_exp_note_without_legacy_keywords(self) -> None:
+        cases = [
+            (
+                "inline equality",
+                '<article class="card">'
+                '<div class="formula-block tex-block">\\exp(-x^2)</div>'
+                '<p>Recall that <span class="tex">\\exp(u) = e^u</span>.</p>'
+                "</article>",
+            ),
+            (
+                "natural prose",
+                '<article class="card">'
+                '<p>Here <span class="tex">\\exp(-x^2)</span> stands for <span class="tex">e^{-x^2}</span>.</p>'
+                "</article>",
+            ),
+        ]
+        for label, fragment in cases:
+            with self.subTest(case=label):
+                res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+                self.assertEqual(res.returncode, 0, msg=res.stderr)
+                self.assertIn("ALL CHECKS PASSED.", res.stdout)
+
+    def test_warns_on_katex_strict_unicode_unit_symbols_with_grouped_warning(self) -> None:
+        fragment = (
+            '<article class="card">'
+            '<p>Resistance <span class="tex">R = 10\\text{ Ω}</span> and '
+            'capacitance <span class="tex">C = 4.7\\text{ μF}</span>.</p>'
+            "</article>"
+        )
+        self.assert_advisory_warning(fragment, "KaTeX strict")
+        built = self.build_html(fragment, title="T", subtitle="", lang="en", mode="notes")
+        report = self.verify_report(built)
+        self.assertEqual(report.errors, ())
+        self.assertTrue(report.passed())
+        self.assertFalse(report.passed(strict=True))
+        self.assertEqual(len(report.warnings), 2)
+        self.assertIn("[unknownSymbol, symbolNotInFont]", report.warnings[1])
+        self.assertIn("(+1 more)", report.warnings[1])
 
     def test_rejects_rtl_inside_katex(self) -> None:
         fragment = '<article class="card"><span class="tex">x = \\text{سلام}</span></article>'
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("RTL/Persian", res.stderr)
+        built = self.build_html(fragment, title="T", subtitle="", lang="fa", mode="notes")
+        report = self.verify_report(built)
+        self.assertFalse(report.passed())
+        self.assertFalse(report.passed(strict=True))
+        self.assertTrue(any("RTL/Persian" in err for err in report.errors))
+        self.assertEqual(report.warnings, ())
 
     def test_rejects_unescaped_angle_bracket_in_math(self) -> None:
-        fragment = '<article class="card"><span class="tex">P(Z < 1)</span></article>'
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
+        for snippet in ('<span class="tex">P(Z < 1)</span>', '<span class="tex">a <template> b</span>'):
+            with self.subTest(snippet=snippet):
+                fragment = f'<article class="card">{snippet}</article>'
+                res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+                self.assertNotEqual(res.returncode, 0)
 
-    def test_rejects_unicode_math_hack(self) -> None:
-        fragment = '<article class="card"><p>Charge is 10⁻¹⁹ C</p><span class="tex">q = 1</span></article>'
+    def test_warns_on_unicode_math_hack_in_prose(self) -> None:
+        fragment = (
+            '<article class="card">'
+            '<p>Charge is 10⁻¹⁹ C and half is ½.</p>'
+            '<span class="tex">q = 1</span>'
+            "</article>"
+        )
+        self.assert_advisory_warning(fragment, "Unicode math")
+        built = self.build_html(fragment, title="T", subtitle="", lang="en", mode="notes")
+        report = self.verify_report(built)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(len(report.warnings), 1)
+        self.assertIn("4", report.warnings[0])
+
+    def test_ignores_unicode_math_in_non_prose_and_skips_template_math(self) -> None:
+        fragment = """
+        <article class="card">
+          <p>Inline code <code>x² + y³</code> and preformatted block:</p>
+          <pre>const unit = "m²"; // ½ step</pre>
+          <p>Rendered math: <span class="tex">x² + 1</span>.</p>
+          <style>/* comment with 10⁻³ and ½ */ .x { margin: 0; }</style>
+          <script>const axisLabel = "Area (m²) and ½ scale";</script>
+          <template>
+            <p>Template superscript 10⁻⁶</p>
+            <span class="tex">${invalid_latex_template_placeholder</span>
+          </template>
+          <div class="circuit-box">
+            <svg viewBox="0 0 200 80">
+              <text x="100" y="40" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">m²</text>
+            </svg>
+          </div>
+        </article>
+        """
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("Unicode math hack", res.stderr)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res.stdout)
 
     def test_rejects_invalid_latex_syntax(self) -> None:
         fragment = '<article class="card"><span class="tex">\\dfrac{1}{</span></article>'
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn("KaTeX strict parse failures", res.stderr)
+        self.assertIn("KaTeX parse failures", res.stderr)
+
+    def test_bundled_shell_preserves_readability_floor_and_relation_first_reflow(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Shell Integrity",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        self.assertIn("data:font/woff2;base64,", built)
+        self.assertIn('font-family: "Vazirmatn"', built)
+        self.assertIn("0.92em", built)
+        self.assertIn(".math-seg", built)
+
+    def test_runtime_verifier_does_not_require_internal_shell_tokens(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Refactored Shell",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        refactored = built.replace("0.92em", "0.94em").replace(".math-seg", ".reflow-seg")
+        report = self.verify_report(refactored)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(report.warnings, ())
 
     def test_dark_mode_uses_theme_diagram_surface_and_dark_controls(self) -> None:
         built = self.build_html(
@@ -191,7 +417,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("viewBox", res.stderr)
 
-    def test_rejects_svg_hardcoded_colors(self) -> None:
+    def test_warns_on_svg_hardcoded_colors(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -203,11 +429,9 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("hardcoded color", res.stderr)
+        self.assert_advisory_warning(fragment, "hardcoded color")
 
-    def test_rejects_svg_overlapping_text(self) -> None:
+    def test_warns_on_svg_overlapping_text(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -219,11 +443,9 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("overlapping text", res.stderr)
+        self.assert_advisory_warning(fragment, "overlapping text")
 
-    def test_rejects_svg_clipped_text(self) -> None:
+    def test_warns_on_svg_clipped_text(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -234,11 +456,9 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("outside viewBox", res.stderr)
+        self.assert_advisory_warning(fragment, "outside viewBox")
 
-    def test_rejects_svg_persian_text_with_ltr_direction(self) -> None:
+    def test_warns_on_svg_persian_text_with_ltr_direction(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -249,11 +469,9 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn('direction="ltr"', res.stderr)
+        self.assert_advisory_warning(fragment, 'direction="ltr"', lang="fa")
 
-    def test_rejects_svg_text_colliding_with_line(self) -> None:
+    def test_warns_on_svg_text_colliding_with_line(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -265,11 +483,9 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("collides with line", res.stderr)
+        self.assert_advisory_warning(fragment, "collides with line")
 
-    def test_rejects_svg_text_overflowing_rect(self) -> None:
+    def test_warns_on_svg_text_overflowing_rect(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -281,9 +497,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("overflows containing <rect>", res.stderr)
+        self.assert_advisory_warning(fragment, "overflows containing <rect>")
 
     def test_valid_svg_with_translate_tspan_and_rotated_label_passes(self) -> None:
         fragment = """
@@ -351,7 +565,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
 
-    def test_rejects_svg_vertical_rect_overflow(self) -> None:
+    def test_warns_on_svg_vertical_rect_overflow(self) -> None:
         fragment = """
         <article class="card">
           <span class="tex">x = 1</span>
@@ -363,9 +577,7 @@ class NotesToHtmlSkillTests(unittest.TestCase):
           </div>
         </article>
         """
-        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("overflows containing <rect>", res.stderr)
+        self.assert_advisory_warning(fragment, "overflows containing <rect>")
 
 
 if __name__ == "__main__":
