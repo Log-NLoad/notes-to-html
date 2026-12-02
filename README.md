@@ -12,6 +12,7 @@ An agent skill and offline bundler for converting class notes, whiteboard pictur
 - **Extensible Study Shell & Runtime API:** Automatically hoists fragment `<style>` blocks into `<head>` after base shell CSS, relocates executable `<script>` blocks after KaTeX and `study-engine.js`, and exposes a frozen `window.StudyEngine` API (`renderMath`, `reflowMath`, `getTheme`, `setTheme`, `toggleTheme`) plus `study-theme-change` events for interactive offline widgets.
 - **Tiered Authoring Contract:** Separates mandatory **Tier 1 Hard Invariants**, recommended **Tier 2 Starter Patterns** (including `.diagram-box` / `.circuit-box`, responsive card-tables, and the **Self-Quiz Recall Tracker**), and **Tier 3 Creative Extensions** in [references/html-contract.md](references/html-contract.md).
 - **Two-Tier Build & Verification Gate:** Blocking hard invariants (offline self-containment, stray control chars, HTML math escaping, RTL/LTR math boundaries, Node.js KaTeX syntax validation with `throwOnError: true`, and HTML-aware SVG XML/`viewBox`) paired with non-blocking advisory lint warnings (KaTeX strict notices, math-free notice, `\exp` clarity note, prose Unicode math hacks, and SVG dark-mode contrast / Persian RTL hints), promotable to errors on demand via `--strict`.
+- **Optional Obsidian Companion Export:** Automatically detects an Obsidian vault (ancestor `.obsidian/` or OS `obsidian.json`), confirms target placement (`Study Notes/<Course>/<Title>.md`) and collision handling in the **Session Mini-Grill**, converts the verified HTML **Content Fragment** into Obsidian-native Markdown with extracted themed SVGs (`attachments/<stem>-fig-##.svg`), supports vault-aware `[[wiki-links]]` enrichment, and verifies the note with a two-tier Markdown gate.
 
 ## Repository Structure
 
@@ -20,15 +21,20 @@ An agent skill and offline bundler for converting class notes, whiteboard pictur
 ├── SKILL.md                  # Agent skill entrypoint (mini-grill + workflow)
 ├── assets/                   # Offline bundled KaTeX, Vazirmatn WOFF2, shell CSS/JS
 ├── references/
-│   └── html-contract.md      # Tiered authoring contract (Tier 1 / 2 / 3)
+│   ├── html-contract.md      # Tiered authoring contract (Tier 1 / 2 / 3)
+│   └── obsidian-contract.md  # Obsidian Companion formatting & enrichment contract
 ├── scripts/
 │   ├── build_html.py         # Single-file offline HTML bundler
-│   └── verify_html.py        # Two-tier offline HTML & structural SVG verifier
+│   ├── verify_html.py        # Two-tier offline HTML & structural SVG verifier
+│   ├── obsidian_vault.py     # Cross-platform Obsidian vault detector & path resolver
+│   ├── build_obsidian_md.py  # HTML Content Fragment -> Obsidian Companion converter
+│   └── verify_obsidian_md.py # Two-tier Obsidian Companion Markdown verifier
 ├── tests/
 │   ├── dom_harness.js        # Zero-dependency Node DOM runtime test harness
-│   └── test_skill.py         # Interface-anchored automated test suite
+│   ├── test_skill.py         # Interface-anchored HTML/Study Engine test suite
+│   └── test_obsidian_companion.py # Interface-anchored Obsidian Companion test suite
 ├── docs/
-│   ├── adr/                  # Architecture decision records (ADR-0001..0005)
+│   ├── adr/                  # Architecture decision records (ADR-0001..0006)
 │   └── agents/               # Repo agent conventions
 ├── AGENTS.md
 ├── GLOSSARY.md

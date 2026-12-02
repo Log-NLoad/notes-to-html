@@ -14,18 +14,16 @@ Turn raw class notes, whiteboard photos, and professor PDFs into a single-file, 
 
 ## Step 1: Session Mini-Grill (1–3 Rounds)
 
-If a `grilling` skill exists (e.g. `~/.gemini/config/skills/grilling/SKILL.md` or `.agents/skills/grilling/SKILL.md`), read and follow its frontier-round interview style (batching options with `ask_question` when clear choices exist) for **1 to 3 rounds** to align with the user before writing content. Skip items already specified upfront.
+Run `python3 <skill-dir>/scripts/obsidian_vault.py --cwd .` silently first; if no vault is detected, stay silent about Obsidian. If a `grilling` skill exists (e.g. `~/.gemini/config/skills/grilling/SKILL.md` or `.agents/skills/grilling/SKILL.md`), follow its frontier-round interview style (batching options with `ask_question`) for **1 to 3 rounds**. Skip items already specified upfront.
 
 Settle:
 1. **Source Material & Session Scope:** Which files/photos/PDFs to include, and exact chapter/page/lecture boundaries (exclude out-of-scope material).
 2. **Language & Direction:** Persian (`fa`, `rtl`), English (`en`, `ltr`), another BCP-47 language (`--lang` / `--dir`), or bilingual technical terms.
 3. **Output Mode:**
    - **Exam Study Guide (`guide`):** Multi-tab study guide (default: Summary, Formula Cheat Sheet, Practice & Self-Quiz; extensible with custom tabs) + live search.
-   - **Lecture Notes (`notes`):** Single-scroll study notes with collapsible `<details class="solution">` blocks + optional companion `.md`.
-4. **Optional Interactive Features & Output Path:** Self-quiz recall tracker / flashcards (enabled by default on practice items), interactive widgets or custom visuals, and output `.html` path. Match the target course folder's existing convention first; otherwise suggest a lowercase ASCII kebab-case path:
-   - **Session-based:** `notes/S##-<topic>.html` (or `guides/<scope>.html` for guides)
-   - **Topic-numbered:** `lessons/01-<topic>.html`
-   - **Flat:** `<scope>.html` in the course root
+   - **Lecture Notes (`notes`):** Single-scroll study notes with collapsible `<details class="solution">` blocks.
+4. **Optional Interactive Features & Output Path:** Self-quiz recall tracker / flashcards (enabled by default on practice items), interactive widgets or custom visuals, and output `.html` path. Match the target course folder's existing convention first; otherwise suggest lowercase ASCII kebab-case (`notes/S##-<topic>.html`, `guides/<scope>.html`, `lessons/01-<topic>.html`, or `<scope>.html`).
+5. **Obsidian Companion (only if a vault was detected):** Pre-select the active/most-recent vault, propose `Study Notes/<Course>/<Title>.md` (root/course overridable) as a default-on opt-in, and check collisions via `obsidian_vault.py` (`overwrite` / `save as new` / `skip`; never silently overwrite).
 
 ## Step 2: Author the Content Fragment
 
@@ -56,4 +54,7 @@ Apply **Editorial Expansion** throughout: reorganize logically for study clarity
 3. Handle the two verification tiers distinctly:
    - **Blocking errors (non-zero exit):** Fix every reported error and re-verify until zero blocking errors remain.
    - **Advisory warnings (exit `0`, `PASSED WITH WARNINGS`):** Review each warning intentionally—fix unintended regressions (e.g., forgotten dark-mode contrast or missing `\exp` note), and keep intentional domain or creative choices (e.g., math-free humanities notes). Pass `--strict` only when you want warnings promoted to errors.
-4. Remove any temporary fragment files once verification passes.
+
+## Step 4: Optional Obsidian Companion Export
+
+If the user opted in during Step 1, follow [obsidian-contract.md](references/obsidian-contract.md): convert the verified **Content Fragment** via `scripts/build_obsidian_md.py`, enrich frontmatter `tags`/`aliases` and vault-aware `[[wiki-links]]`, and verify with `scripts/verify_obsidian_md.py`. Remove any temporary fragment files once all verifications pass.

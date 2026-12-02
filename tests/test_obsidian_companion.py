@@ -1,0 +1,440 @@
+"""Interface-anchored tests for the Obsidian Companion pipeline (Seams 1-3)."""
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+VAULT_SCRIPT = ROOT / "scripts" / "obsidian_vault.py"
+BUILD_MD_SCRIPT = ROOT / "scripts" / "build_obsidian_md.py"
+VERIFY_MD_SCRIPT = ROOT / "scripts" / "verify_obsidian_md.py"
+
+
+class VaultDetectionSeamTests(unittest.TestCase):
+    """Seam 1: obsidian_vault.py CLI detection, path resolution, and collision checks."""
+
+    def _run_vault_cli(self, *args: str) -> dict:
+        proc = subprocess.run(
+            [sys.executable, str(VAULT_SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return json.loads(proc.stdout)
+
+    def test_detects_ancestor_vault_before_obsidian_json_and_orders_multi_vaults(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            ancestor_vault = base / "WorkspaceVault"
+            (ancestor_vault / ".obsidian").mkdir(parents=True)
+            nested_cwd = ancestor_vault / "courses" / "signals"
+            nested_cwd.mkdir(parents=True)
+
+            older_vault = base / "OlderVault"
+            (older_vault / ".obsidian").mkdir(parents=True)
+            open_vault = base / "OpenVault"
+            (open_vault / ".obsidian").mkdir(parents=True)
+
+            config_path = base / "obsidian.json"
+            config_path.write_text(
+                json.dumps(
+                    {
+                        "vaults": {
+                            "aaa": {"path": str(older_vault), "ts": 1000, "open": False},
+                            "bbb": {"path": str(open_vault), "ts": 2000, "open": True},
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            # Inside WorkspaceVault: ancestor vault wins over obsidian.json
+            inside = self._run_vault_cli(
+                "--cwd", str(nested_cwd), "--config", str(config_path)
+            )
+            self.assertTrue(inside["detected"])
+            self.assertEqual(inside["selected_vault"], str(ancestor_vault))
+            self.assertEqual(inside["vaults"][0]["source"], "ancestor")
+            self.assertEqual(inside["vaults"][1]["path"], str(open_vault))
+            self.assertEqual(inside["vaults"][2]["path"], str(older_vault))
+
+            # Outside any ancestor vault: open vault in obsidian.json is selected first
+            outside_cwd = base / "plain-project"
+            outside_cwd.mkdir()
+            outside = self._run_vault_cli(
+                "--cwd", str(outside_cwd), "--config", str(config_path)
+            )
+            self.assertTrue(outside["detected"])
+            self.assertEqual(outside["selected_vault"], str(open_vault))
+            self.assertEqual(
+                [v["path"] for v in outside["vaults"]],
+                [str(open_vault), str(older_vault)],
+            )
+
+            # No ancestor and no vaults in config -> silent detected: false
+            empty_cfg = base / "empty-obsidian.json"
+            empty_cfg.write_text(json.dumps({"vaults": {}}), encoding="utf-8")
+            none_found = self._run_vault_cli(
+                "--cwd", str(outside_cwd), "--config", str(empty_cfg)
+            )
+            self.assertFalse(none_found["detected"])
+            self.assertEqual(none_found["vaults"], [])
+            self.assertIsNone(none_found["selected_vault"])
+
+    def test_resolves_sanitized_target_path_collision_and_existing_course_notes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = Path(tmp) / "MyVault"
+            course_dir = vault / "Study Notes" / "Signals & Systems"
+            course_dir.mkdir(parents=True)
+            (course_dir / "S01 - Intro.md").write_text("# Intro\n", encoding="utf-8")
+            (course_dir / "S03 - RC Filter Part 1.md").write_text("# Old\n", encoding="utf-8")
+
+            # New Persian note with invalid filename chars sanitized
+            res = self._run_vault_cli(
+                "--vault",
+                str(vault),
+                "--config",
+                str(Path(tmp) / "nonexistent.json"),
+                "--course",
+                "Signals & Systems",
+                "--title",
+                "جلسه ۰۳: فیلتر / پایین‌گذر?",
+            )
+            target = res["target"]
+            self.assertFalse(target["exists"])
+            self.assertEqual(
+                target["relative_path"],
+                "Study Notes/Signals & Systems/جلسه ۰۳ فیلتر پایین‌گذر.md",
+            )
+            self.assertEqual(
+                target["existing_notes"],
+                ["S01 - Intro", "S03 - RC Filter Part 1"],
+            )
+
+            # Existing note triggers collision flag
+            colliding = self._run_vault_cli(
+                "--vault",
+                str(vault),
+                "--config",
+                str(Path(tmp) / "nonexistent.json"),
+                "--course",
+                "Signals & Systems",
+                "--title",
+                "S03 - RC Filter Part 1",
+            )
+            self.assertTrue(colliding["target"]["exists"])
+
+
+class BuildObsidianMarkdownSeamTests(unittest.TestCase):
+    """Seam 2: build_obsidian_md.py CLI conversion, SVG extraction, and collision handling."""
+
+    def _run_build_md(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(BUILD_MD_SCRIPT), *args],
+            capture_output=True,
+            text=True,
+            check=check,
+        )
+
+    def test_converts_guide_fragment_with_minimal_frontmatter_math_callouts_svg_and_widgets(self) -> None:
+        fragment = """
+<style>.custom-box { color: red; }</style>
+<div class="tab-panel" id="tab-summary" data-tab-label="خلاصه مفاهیم">
+  <div class="custom-tier3-wrapper">
+    <p>فیلتر پایین‌گذر با فرکانس قطع <span class="math-inline" dir="ltr">\\(\\omega_c = \\frac{1}{RC}\\)</span> و شرط <span class="math-inline" dir="ltr">\\(0 &lt; \\omega &lt; \\omega_c\\)</span>.</p>
+    <div class="formula-block">\\[H(j\\omega) = \\frac{1}{1 + j\\omega RC}\\]</div>
+  </div>
+  <div class="note-box">
+    <p>نکته بیرونی</p>
+    <div class="warning-box"><p>هشدار درونی</p></div>
+  </div>
+  <p>متن بعد از کال‌اوت تو در تو</p>
+  <div class="diagram-box">
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 60">
+      <line x1="10" y1="30" x2="90" y2="30" stroke="var(--text)" stroke-width="2"/>
+      <text x="50" y="20" fill="var(--accent, #2563eb)">RC</text>
+    </svg>
+  </div>
+  <script>window.StudyEngine && console.log("interactive widget");</script>
+</div>
+<div class="tab-panel" id="tab-practice" data-tab-label="تمرین">
+  <p><strong>مسئله ۱:</strong> مقدار بهره در فرکانس قطع چیست؟</p>
+  <details class="solution">
+    <summary>نمایش راه‌حل</summary>
+    <p>در فرکانس قطع داریم:</p>
+    <div class="formula-block">\\[|H(j\\omega_c)| = \\frac{1}{\\sqrt{2}}\\]</div>
+  </details>
+</div>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            vault = base / "Vault"
+            (vault / ".obsidian").mkdir(parents=True)
+            frag = base / "fragment.html"
+            frag.write_text(fragment, encoding="utf-8")
+            html_out = base / "guides" / "rc-filter.html"
+            html_out.parent.mkdir(parents=True)
+            html_out.write_text("<html></html>", encoding="utf-8")
+
+            proc = self._run_build_md(
+                "--input", str(frag),
+                "--vault", str(vault),
+                "--course", "Signals",
+                "--title", "S03 - RC Filter",
+                "--mode", "guide",
+                "--html-path", str(html_out),
+            )
+            result = json.loads(proc.stdout)
+            note_path = Path(result["note_path"])
+            self.assertTrue(note_path.is_file())
+            self.assertEqual(
+                result["relative_path"], "Study Notes/Signals/S03 - RC Filter.md"
+            )
+
+            md = note_path.read_text(encoding="utf-8")
+            # Variant B minimal frontmatter (no cssclasses, no source_html in YAML)
+            self.assertTrue(md.startswith("---\n"))
+            self.assertIn('title: "S03 - RC Filter"', md)
+            self.assertIn('course: "Signals"', md)
+            self.assertIn("mode: guide", md)
+            self.assertNotIn("cssclasses:", md)
+            self.assertNotIn("source_html:", md)
+            # Top callout HTML back-link
+            self.assertIn("> [!abstract]", md)
+            self.assertIn(html_out.resolve().as_uri(), md)
+            # Flattened guide tabs
+            self.assertIn("## خلاصه مفاهیم", md)
+            self.assertIn("## تمرین", md)
+            # Normalized inline & display math (including HTML-escaped &lt; inside math)
+            self.assertIn("$\\omega_c = \\frac{1}{RC}$", md)
+            self.assertIn("$0 < \\omega < \\omega_c$", md)
+            self.assertIn("$$\nH(j\\omega) = \\frac{1}{1 + j\\omega RC}\n$$", md)
+            # Nested callout preserves subsequent document content
+            self.assertIn("متن بعد از کال‌اوت تو در تو", md)
+            # Collapsible solution callout with > $$ prefixes
+            self.assertIn("> [!example]- نمایش راه‌حل", md)
+            self.assertIn("> $$\n> |H(j\\omega_c)| = \\frac{1}{\\sqrt{2}}\n> $$", md)
+            # Interactive widget replaced with callout, no leaked style/script/div
+            self.assertIn("> [!info] Interactive Widget", md)
+            self.assertNotIn("<script", md)
+            self.assertNotIn("<style", md)
+            self.assertNotIn("<div", md)
+            # Extracted SVG in sibling attachments/ with resolved vars & dark media query
+            self.assertEqual(len(result["extracted_svgs"]), 1)
+            svg_path = Path(result["extracted_svgs"][0])
+            self.assertTrue(svg_path.is_file())
+            self.assertEqual(svg_path.parent.name, "attachments")
+            self.assertIn(f"![[{svg_path.name}]]", md)
+            svg_text = svg_path.read_text(encoding="utf-8")
+            self.assertNotIn("var(--", svg_text)
+            self.assertIn("@media (prefers-color-scheme: dark)", svg_text)
+
+    def test_collision_modes_protect_existing_notes_isolate_new_svgs_and_clean_stale_svgs(self) -> None:
+        two_svgs_html = """
+<p>Version 1</p>
+<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>
+<svg viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg>
+<table><thead><tr><th>Qty</th><th>Unit</th></tr></thead><tbody><tr><td>f</td><td>Hz</td></tr></tbody></table>
+"""
+        one_svg_html = """
+<p>Version 2</p>
+<svg viewBox="0 0 10 10"><line x1="0" y1="0" x2="10" y2="10"/></svg>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            vault = base / "Vault"
+            (vault / ".obsidian").mkdir(parents=True)
+            frag1 = base / "v1.html"
+            frag2 = base / "v2.html"
+            frag1.write_text(two_svgs_html, encoding="utf-8")
+            frag2.write_text(one_svg_html, encoding="utf-8")
+            html_out = base / "notes.html"
+            html_out.write_text("<html></html>", encoding="utf-8")
+
+            common = [
+                "--vault", str(vault),
+                "--course", "Physics",
+                "--title", "S01 - Waves",
+                "--mode", "notes",
+                "--html-path", str(html_out),
+            ]
+            # Initial write -> 2 SVGs + GFM table
+            r1 = json.loads(self._run_build_md("--input", str(frag1), *common).stdout)
+            v1_note = Path(r1["note_path"])
+            v1_svgs = [Path(p) for p in r1["extracted_svgs"]]
+            self.assertEqual(len(v1_svgs), 2)
+            self.assertIn("| Qty | Unit |", v1_note.read_text(encoding="utf-8"))
+
+            # Default (--on-collision error) refuses to overwrite
+            err_proc = self._run_build_md("--input", str(frag2), *common, check=False)
+            self.assertNotEqual(err_proc.returncode, 0)
+            self.assertIn("Version 1", v1_note.read_text(encoding="utf-8"))
+
+            # --on-collision new creates "S01 - Waves (2).md" with isolated SVG prefix
+            r_new = json.loads(
+                self._run_build_md("--input", str(frag2), "--on-collision", "new", *common).stdout
+            )
+            new_note = Path(r_new["note_path"])
+            self.assertEqual(new_note.name, "S01 - Waves (2).md")
+            new_svg = Path(r_new["extracted_svgs"][0])
+            self.assertNotEqual(new_svg.name, v1_svgs[0].name)
+            self.assertTrue(v1_svgs[0].is_file())
+            self.assertTrue(v1_svgs[1].is_file())
+            self.assertIn("<circle", v1_svgs[0].read_text(encoding="utf-8"))
+
+            # --on-collision overwrite replaces v1 note and cleans stale fig-02.svg
+            r_over = json.loads(
+                self._run_build_md("--input", str(frag2), "--on-collision", "overwrite", *common).stdout
+            )
+            self.assertEqual(Path(r_over["note_path"]), v1_note)
+            self.assertIn("Version 2", v1_note.read_text(encoding="utf-8"))
+            self.assertEqual(len(r_over["extracted_svgs"]), 1)
+            self.assertTrue(v1_svgs[0].is_file())
+            self.assertFalse(v1_svgs[1].exists())
+            # The "new" sibling SVG is still intact
+            self.assertTrue(new_svg.is_file())
+
+
+class VerifyObsidianMarkdownSeamTests(unittest.TestCase):
+    """Seam 3: verify_obsidian_md.py CLI two-tier blocking/advisory verification gate."""
+
+    def _run_verify(self, note_path: Path, *extra_args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(VERIFY_MD_SCRIPT), *extra_args, str(note_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def test_valid_companion_passes_and_blocking_invariants_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            course_dir = Path(tmp) / "Study Notes" / "Signals"
+            att = course_dir / "attachments"
+            att.mkdir(parents=True)
+            (att / "good-fig-01.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="#2563eb"/></svg>\n',
+                encoding="utf-8",
+            )
+            good_md = course_dir / "Good Note.md"
+            good_md.write_text(
+                "---\n"
+                'title: "Good Note"\n'
+                'course: "Signals"\n'
+                "mode: notes\n"
+                "tags:\n"
+                "  - study-notes\n"
+                "---\n\n"
+                "# Good Note\n\n"
+                "Inline $x + y = z$ and display:\n\n"
+                "$$\nH(s) = \\frac{1}{s+1}\n$$\n\n"
+                "![[good-fig-01.svg]]\n",
+                encoding="utf-8",
+            )
+            ok = self._run_verify(good_md)
+            self.assertEqual(ok.returncode, 0, msg=ok.stdout + ok.stderr)
+            self.assertIn("PASSED", ok.stdout)
+
+            # Broken note: unbalanced math, leaked <script>, missing asset, var(--) in SVG
+            (att / "bad-fig-01.svg").write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg"><line stroke="var(--text)"/></svg>\n',
+                encoding="utf-8",
+            )
+            bad_md = course_dir / "Bad Note.md"
+            bad_md.write_text(
+                "---\n"
+                'title: "Bad Note"\n'
+                "---\n\n"
+                "Broken math $a + b\n\n"
+                "<script>alert(1)</script>\n\n"
+                "![[missing-fig.svg]]\n"
+                "![[bad-fig-01.svg]]\n",
+                encoding="utf-8",
+            )
+            fail = self._run_verify(bad_md)
+            self.assertNotEqual(fail.returncode, 0)
+            combined = fail.stdout + fail.stderr
+            self.assertIn("frontmatter", combined.lower())
+            self.assertIn("math", combined.lower())
+            self.assertIn("<script", combined.lower())
+            self.assertIn("missing-fig.svg", combined)
+            self.assertIn("var(--", combined)
+
+    def test_advisory_warnings_exit_zero_by_default_and_fail_under_strict(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            note = Path(tmp) / "Warn Note.md"
+            note.write_text(
+                "---\n"
+                'title: "Warn Note"\n'
+                'course: "Math"\n'
+                "mode: guide\n"
+                "tags:\n"
+                "  - study-notes\n"
+                "---\n\n"
+                "# Warn Note\n\n"
+                "Uses KaTeX-only macro $\\htmlClass{foo}{x}$ and RTL math $\\text{سلام}$.\n\n"
+                "> [!example]- Solution\n"
+                "> Step 1:\n"
+                "> $$\n"
+                "x = 1\n"
+                "$$\n",
+                encoding="utf-8",
+            )
+            advisory = self._run_verify(note)
+            self.assertEqual(advisory.returncode, 0, msg=advisory.stdout + advisory.stderr)
+            self.assertIn("PASSED WITH WARNINGS", advisory.stdout)
+            self.assertIn("htmlClass", advisory.stdout)
+            self.assertIn("RTL", advisory.stdout)
+            self.assertIn("missing a '> ' prefix", advisory.stdout)
+
+            strict = self._run_verify(note, "--strict")
+            self.assertNotEqual(strict.returncode, 0)
+
+    def test_converted_output_from_build_obsidian_md_passes_strict_verification(self) -> None:
+        fragment = """
+<h2>مقدمه</h2>
+<p>مقدار انرژی <span class="math-inline" dir="ltr">\\(E = mc^2\\)</span> است.</p>
+<div class="diagram-box">
+  <svg viewBox="0 0 80 40"><line x1="5" y1="20" x2="75" y2="20" stroke="var(--text)"/></svg>
+</div>
+<details class="solution">
+  <summary>پاسخ</summary>
+  <p>رابطه اصلی:</p>
+  <div class="formula-block">\\[E^2 = (pc)^2 + (mc^2)^2\\]</div>
+</details>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            vault = base / "Vault"
+            (vault / ".obsidian").mkdir(parents=True)
+            frag = base / "frag.html"
+            frag.write_text(fragment, encoding="utf-8")
+            html_out = base / "notes" / "relativity.html"
+            html_out.parent.mkdir(parents=True)
+            html_out.write_text("<html></html>", encoding="utf-8")
+
+            built = subprocess.run(
+                [
+                    sys.executable,
+                    str(BUILD_MD_SCRIPT),
+                    "--input", str(frag),
+                    "--vault", str(vault),
+                    "--course", "Physics",
+                    "--title", "S02 - Relativity",
+                    "--mode", "notes",
+                    "--html-path", str(html_out),
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            note_path = Path(json.loads(built.stdout)["note_path"])
+            verified = self._run_verify(note_path, "--strict")
+            self.assertEqual(verified.returncode, 0, msg=verified.stdout + verified.stderr)
+            self.assertIn("PASSED", verified.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

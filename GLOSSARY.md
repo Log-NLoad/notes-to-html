@@ -13,12 +13,16 @@ The explicit lecture, chapter, or page range declared for a single conversion ru
 _Avoid_: Full syllabus, unfiltered notes
 
 **Lecture Notes**:
-A single-scroll interactive HTML study document covering one lecture session, optionally paired with an editable Markdown source.
+A single-scroll interactive HTML study document covering one lecture session, optionally paired with an **Obsidian Companion**.
 _Avoid_: Raw transcript, session dump
 
 **Exam Study Guide**:
-A multi-tab interactive HTML preparation document organized into a Conceptual Summary, Formula Cheat Sheet, and Practice Bank.
+A multi-tab interactive HTML preparation document organized into a Conceptual Summary, Formula Cheat Sheet, and Practice Bank, optionally paired with an **Obsidian Companion**.
 _Avoid_: Mega-doc, plain summary
+
+**Obsidian Companion**:
+An editable, Obsidian-native Markdown study note paired with a **Lecture Notes** or **Exam Study Guide** document inside a user's Obsidian vault.
+_Avoid_: MD export, vault copy
 
 **Formula Cheat Sheet**:
 A high-density reference section grouping constants, unit prefixes, core laws, and comparison tables for rapid exam lookup.
