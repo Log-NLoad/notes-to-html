@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import subprocess
 import sys
 import tempfile
@@ -11,6 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 BUILD_SCRIPT = ROOT / "scripts" / "build_html.py"
 VERIFY_SCRIPT = ROOT / "scripts" / "verify_html.py"
+DOM_HARNESS = ROOT / "tests" / "dom_harness.js"
 if str(ROOT / "scripts") not in sys.path:
     sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -19,30 +21,40 @@ import verify_html  # noqa: E402
 
 class NotesToHtmlSkillTests(unittest.TestCase):
     def build_html(
-        self, fragment: str, *, title: str, subtitle: str, lang: str, mode: str
+        self,
+        fragment: str,
+        *,
+        title: str,
+        subtitle: str,
+        lang: str,
+        mode: str,
+        direction: str | None = None,
     ) -> str:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             frag_path = tmp_dir / "fragment.html"
             out_path = tmp_dir / "output.html"
             frag_path.write_text(fragment, encoding="utf-8")
+            cmd = [
+                sys.executable,
+                str(BUILD_SCRIPT),
+                "--input",
+                str(frag_path),
+                "--output",
+                str(out_path),
+                "--title",
+                title,
+                "--subtitle",
+                subtitle,
+                "--lang",
+                lang,
+                "--mode",
+                mode,
+            ]
+            if direction is not None:
+                cmd.extend(["--dir", direction])
             subprocess.run(
-                [
-                    sys.executable,
-                    str(BUILD_SCRIPT),
-                    "--input",
-                    str(frag_path),
-                    "--output",
-                    str(out_path),
-                    "--title",
-                    title,
-                    "--subtitle",
-                    subtitle,
-                    "--lang",
-                    lang,
-                    "--mode",
-                    mode,
-                ],
+                cmd,
                 check=True,
                 capture_output=True,
                 text=True,
@@ -683,6 +695,377 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         """
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
         self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_bundler_hoists_styles_and_relocates_executable_scripts(self) -> None:
+        fragment = """
+        <style id="top-style">.top-custom { padding: 4px; }</style>
+        <article class="card">
+          <style media="screen">.nested-custom { color: var(--primary); }</style>
+          <p><span class="tex">x = 1</span></p>
+          <div class="diagram-box">
+            <svg viewBox="0 0 100 40">
+              <style>.svg-local { stroke: var(--accent); }</style>
+              <line x1="10" y1="20" x2="90" y2="20" class="svg-local" />
+            </svg>
+          </div>
+          <template id="tpl"><style>.tpl-css { color: red; }</style><script>window.__fromTpl = true;</script></template>
+          <script type="application/json" id="widget-data">{"n": 42}</script>
+          <script data-order="1">window.__order = [1];</script>
+        </article>
+        <script data-order="2">window.__order.push(2);</script>
+        """
+        built = self.build_html(fragment, title="Hoist Test", subtitle="", lang="en", mode="notes")
+        head = built.split("<head>", 1)[1].split("</head>", 1)[0]
+        main = built.split('<main class="container">', 1)[1].split("</main>", 1)[0]
+        after_main = built.split("</main>", 1)[1]
+
+        # Non-SVG/non-template <style> hoisted into <head> after base shell CSS in order
+        self.assertIn('<style id="top-style">.top-custom { padding: 4px; }</style>', head)
+        self.assertIn('<style media="screen">.nested-custom { color: var(--primary); }</style>', head)
+        self.assertLess(head.index(".circuit-box"), head.index("top-style"))
+        self.assertLess(head.index("top-style"), head.index("nested-custom"))
+        self.assertNotIn("top-custom", main)
+        self.assertNotIn("nested-custom", main)
+
+        # SVG <style>, <template>, and application/json <script> stay in <main>
+        self.assertIn(".svg-local", main)
+        self.assertNotIn(".svg-local", head)
+        self.assertIn(".tpl-css", main)
+        self.assertIn("window.__fromTpl", main)
+        self.assertNotIn(".tpl-css", head)
+        self.assertIn('<script type="application/json" id="widget-data">{"n": 42}</script>', main)
+        self.assertNotIn('id="widget-data"', after_main)
+
+        # Executable <script> blocks relocated after katex & study-engine in original order
+        self.assertNotIn("window.__order", main)
+        self.assertIn('<script data-order="1">window.__order = [1];</script>', after_main)
+        self.assertIn('<script data-order="2">window.__order.push(2);</script>', after_main)
+        self.assertLess(after_main.index("DOMContentLoaded"), after_main.index('data-order="1"'))
+        self.assertLess(after_main.index('data-order="1"'), after_main.index('data-order="2"'))
+
+        res = self.build_and_verify(fragment, title="Hoist Test", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_bundler_derives_custom_guide_tabs_and_preserves_default_fallback(self) -> None:
+        four_tab_fragment = """
+        <section id="tab-summary" class="tab-panel active"><p><span class="tex">x = 1</span></p></section>
+        <section id="tab-cheat" class="tab-panel"><p>Cheat</p></section>
+        <section id="tab-qa" class="tab-panel"><p>QA</p></section>
+        <section id="tab-sim" class="tab-panel" data-tab-label="4. Interactive Lab">
+          <div id="tab-inner" class="tab-panel" data-tab-label="Nested Should Ignore">Inner</div>
+        </section>
+        """
+        built_four = self.build_html(four_tab_fragment, title="4-Tab", subtitle="", lang="en", mode="guide")
+        header_four = built_four.split("<header>", 1)[1].split("</header>", 1)[0]
+        self.assertIn('<button class="tab-btn active" type="button" data-tab="summary">1. Summary</button>', header_four)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="cheat">2. Formula Sheet</button>', header_four)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="qa">3. Practice &amp; Quiz</button>', header_four)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="sim">4. Interactive Lab</button>', header_four)
+        self.assertNotIn("Nested Should Ignore", header_four)
+
+        no_active_fragment = """
+        <section id="tab-overview" class="tab-panel" data-tab-label="Overview"><p><span class="tex">y = 2</span></p></section>
+        <section id="tab-deep_dive" class="tab-panel"><p>More</p></section>
+        """
+        built_two = self.build_html(no_active_fragment, title="2-Tab", subtitle="", lang="en", mode="guide")
+        header_two = built_two.split("<header>", 1)[1].split("</header>", 1)[0]
+        self.assertIn('<button class="tab-btn active" type="button" data-tab="overview">Overview</button>', header_two)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="deep_dive">Deep Dive</button>', header_two)
+        self.assertNotIn('data-tab="summary"', header_two)
+
+    def test_bundler_generalized_bcp47_lang_and_dir_override(self) -> None:
+        frag = '<article class="card"><p><span class="tex">E = mc^2</span></p></article>'
+
+        de_html = self.build_html(frag, title="Physik", subtitle="", lang="de", mode="notes")
+        self.assertIn('<html lang="de" dir="ltr" data-theme="light">', de_html)
+        self.assertIn("Print / PDF", de_html)
+        self.assertEqual(
+            self.build_and_verify(frag, title="Physik", subtitle="", lang="de", mode="notes").returncode,
+            0,
+        )
+
+        ar_html = self.build_html(frag, title="فيزياء", subtitle="", lang="ar", mode="notes")
+        self.assertIn('<html lang="ar" dir="rtl" data-theme="light">', ar_html)
+        self.assertIn("Print / PDF", ar_html)
+
+        fa_ir_html = self.build_html(frag, title="فیزیک", subtitle="", lang="fa-IR", mode="notes")
+        self.assertIn('<html lang="fa-IR" dir="rtl" data-theme="light">', fa_ir_html)
+        self.assertIn("چاپ / PDF", fa_ir_html)
+
+        ar_ltr_html = self.build_html(
+            frag, title="Bilingual", subtitle="", lang="ar", mode="notes", direction="ltr"
+        )
+        self.assertIn('<html lang="ar" dir="ltr" data-theme="light">', ar_ltr_html)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            frag_path = Path(tmp) / "frag.html"
+            out_path = Path(tmp) / "out.html"
+            frag_path.write_text(frag, encoding="utf-8")
+            bad = subprocess.run(
+                [
+                    sys.executable,
+                    str(BUILD_SCRIPT),
+                    "--input",
+                    str(frag_path),
+                    "--output",
+                    str(out_path),
+                    "--title",
+                    "Bad",
+                    "--lang",
+                    'en" onclick="x',
+                ],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
+    def run_dom_script(
+        self,
+        built_html: str,
+        js_body: str,
+        *,
+        layout_hook_js: str = "null",
+    ) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            html_path = Path(tmp) / "doc.html"
+            html_path.write_text(built_html, encoding="utf-8")
+            script = (
+                f"const {{ loadBuiltHtml }} = require({str(DOM_HARNESS)!r});\n"
+                f"const layoutHook = {layout_hook_js};\n"
+                f"const {{ window, document }} = loadBuiltHtml({str(html_path)!r}, {{ layoutHook }});\n"
+                f"const result = (() => {{\n{js_body}\n}})();\n"
+                f"console.log(JSON.stringify(result));\n"
+            )
+            res = subprocess.run(["node", "-e", script], capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, msg=f"Node DOM test failed:\nSTDOUT:\n{res.stdout}\nSTDERR:\n{res.stderr}")
+            return json.loads(res.stdout)
+
+    def test_runtime_study_engine_api_dynamic_math_and_theme_events(self) -> None:
+        fragment = """
+        <article class="card">
+          <div id="widget">
+            <span id="live-eq" class="tex">y = 2x</span>
+          </div>
+          <script>
+            window.__events = [];
+            document.addEventListener('study-theme-change', (e) => {
+              window.__events.push(e.detail.theme);
+            });
+            window.__apiAtLoad = {
+              hasKatex: typeof katex === 'object' && typeof katex.render === 'function',
+              hasEngine: typeof window.StudyEngine === 'object',
+              isFrozen: typeof window.StudyEngine === 'object' && Object.isFrozen(window.StudyEngine),
+              initialTheme: window.StudyEngine ? window.StudyEngine.getTheme() : null,
+            };
+          </script>
+        </article>
+        """
+        built = self.build_html(fragment, title="Widget Test", subtitle="", lang="en", mode="notes")
+        data = self.run_dom_script(
+            built,
+            """
+            const eq = document.getElementById('live-eq');
+            const initialHasKatex = Boolean(eq.querySelector('.katex'));
+            const initialLatex = eq.dataset.latex;
+
+            // Simulate slider update replacing textContent on an already-rendered .tex element
+            eq.textContent = 'y = 5x + 1';
+            const renderedCount = window.StudyEngine.renderMath(eq, { reflow: true });
+            const updatedHasKatex = Boolean(eq.querySelector('.katex'));
+            const updatedLatex = eq.dataset.latex;
+
+            // Theme API + event firing only on real changes
+            window.StudyEngine.setTheme('dark');
+            window.StudyEngine.setTheme('dark'); // duplicate no-op
+            window.StudyEngine.toggleTheme();
+            const finalTheme = window.StudyEngine.getTheme();
+
+            return {
+              apiAtLoad: window.__apiAtLoad,
+              initialHasKatex,
+              initialLatex,
+              renderedCount,
+              updatedHasKatex,
+              updatedLatex,
+              events: window.__events,
+              finalTheme,
+            };
+            """,
+        )
+        self.assertTrue(data["apiAtLoad"]["hasKatex"])
+        self.assertTrue(data["apiAtLoad"]["hasEngine"])
+        self.assertTrue(data["apiAtLoad"]["isFrozen"])
+        self.assertEqual(data["apiAtLoad"]["initialTheme"], "light")
+        self.assertTrue(data["initialHasKatex"])
+        self.assertEqual(data["initialLatex"], "y = 2x")
+        self.assertEqual(data["renderedCount"], 1)
+        self.assertTrue(data["updatedHasKatex"])
+        self.assertEqual(data["updatedLatex"], "y = 5x + 1")
+        self.assertEqual(data["events"], ["dark", "light"])
+        self.assertEqual(data["finalTheme"], "light")
+
+    def test_runtime_reflow_broad_targets_and_four_stage_indivisible_cascade(self) -> None:
+        fragment = """
+        <article class="card">
+          <figure>
+            <figcaption id="figcap"><strong><span id="cap-eq" class="tex">a + b = c + d</span></strong></figcaption>
+          </figure>
+          <div id="emergency-fit" class="formula-block tex-block">\\begin{pmatrix} 1 &amp; 2 &amp; 3 \\\\ 4 &amp; 5 &amp; 6 \\end{pmatrix}</div>
+          <div id="wide-matrix" class="formula-block tex-block">\\begin{pmatrix} 1 &amp; 2 &amp; 3 &amp; 4 &amp; 5 &amp; 6 \\\\ 7 &amp; 8 &amp; 9 &amp; 10 &amp; 11 &amp; 12 \\end{pmatrix}</div>
+        </article>
+        """
+        built = self.build_html(fragment, title="Reflow Test", subtitle="", lang="en", mode="notes")
+        layout_hook = """{
+          clientWidth(el) {
+            if (el._customWidth !== undefined) return el._customWidth;
+            if (el.tagName === 'FIGCAPTION' || el.classList.contains('formula-block')) return 320;
+            return undefined;
+          },
+          rectWidth(el) {
+            const owner = el.closest('.tex, .tex-block') || el;
+            const scale = parseFloat(owner.style.fontSize) || 1.12;
+            if (owner.id === 'cap-eq') {
+              // At 1.05em: 328.1 > 316; fits at 0.98em: 306.25 <= 316
+              return 350 * (scale / 1.12);
+            }
+            if (owner.id === 'emergency-fit') {
+              // Indivisible: overflows at 0.92em (~335 > 316) even with allow-bin-break, fits at 0.85em (~309 <= 316)
+              return 408 * (scale / 1.12);
+            }
+            if (owner.id === 'wide-matrix') {
+              // Huge indivisible matrix: still > 316 even at 0.82em (~410 > 316)
+              return 560 * (scale / 1.12);
+            }
+            return 100;
+          },
+        }"""
+        data = self.run_dom_script(
+            built,
+            """
+            const cap = document.getElementById('cap-eq');
+            const emFit = document.getElementById('emergency-fit');
+            const wide = document.getElementById('wide-matrix');
+            const beforeWiden = {
+              capSize: cap.style.fontSize,
+              emFitSize: emFit.style.fontSize,
+              emFitOverflow: emFit.classList.contains('math-overflow-x'),
+              wideSize: wide.style.fontSize,
+              wideOverflow: wide.classList.contains('math-overflow-x'),
+            };
+            wide._customWidth = 650;
+            window.StudyEngine.reflowMath(wide);
+            const afterWiden = {
+              wideSize: wide.style.fontSize,
+              wideOverflow: wide.classList.contains('math-overflow-x'),
+            };
+            return { beforeWiden, afterWiden };
+            """,
+            layout_hook_js=layout_hook,
+        )
+        self.assertEqual(data["beforeWiden"]["capSize"], "0.98em")
+        self.assertEqual(data["beforeWiden"]["emFitSize"], "0.85em")
+        self.assertFalse(data["beforeWiden"]["emFitOverflow"])
+        self.assertEqual(data["beforeWiden"]["wideSize"], "0.82em")
+        self.assertTrue(data["beforeWiden"]["wideOverflow"])
+        self.assertEqual(data["afterWiden"]["wideSize"], "")
+        self.assertFalse(data["afterWiden"]["wideOverflow"])
+
+    def test_runtime_scoped_tabs_composed_search_filter_and_localized_toggles(self) -> None:
+        fragment = """
+        <section id="tab-overview" class="tab-panel" data-tab-label="Overview">
+          <div class="inner-tabs">
+            <button id="inner-tab-btn" class="tab-btn" type="button">Method B</button>
+            <div id="inner-panel" class="tab-panel active"><p><span class="tex">a = 1</span></p></div>
+          </div>
+        </section>
+        <section id="tab-qa" class="tab-panel" data-tab-label="Practice">
+          <div class="qa-toolbar">
+            <button id="filter-review" class="filter-btn" type="button" data-qfilter="needs-review">Needs Review</button>
+          </div>
+          <div class="qa-section" data-qtype="calc">
+            <div id="q1" class="qa-item searchable needs-review">
+              <div class="qa-q">Gauss law flux</div>
+              <button id="ans-btn-1" class="toggle-ans-btn" type="button" onclick="toggleAnswer(this)">Show Answer</button>
+              <div class="qa-a ans-hidden">
+                <p>Flux result</p>
+                <button id="mark-q1" class="quiz-mark-btn got-it" type="button" onclick="markQuizItem(this, 'mastered')">Got it</button>
+              </div>
+            </div>
+            <div id="q2" class="qa-item searchable mastered">
+              <div class="qa-q">Ohm law voltage</div>
+              <button id="ans-btn-2" class="toggle-ans-btn" type="button" onclick="toggleAnswer(this)">Show Answer</button>
+              <div class="qa-a ans-hidden"><p>V = IR</p></div>
+            </div>
+          </div>
+        </section>
+        """
+        built = self.build_html(fragment, title="Runtime Interactions", subtitle="", lang="en", mode="guide")
+        data = self.run_dom_script(
+            built,
+            """
+            const overview = document.getElementById('tab-overview');
+            const qa = document.getElementById('tab-qa');
+            const innerBtn = document.getElementById('inner-tab-btn');
+            const innerPanel = document.getElementById('inner-panel');
+            const autoActivatedOverview = overview.classList.contains('active');
+
+            // Clicking custom inner .tab-btn must NOT deactivate top-level #tab-overview
+            innerBtn.click();
+            const overviewActiveAfterInnerClick = overview.classList.contains('active');
+
+            // Clicking header QA tab switches top-level tabs without wiping innerPanel.active
+            document.querySelector('header .tab-btn[data-tab="qa"]').click();
+            const qaActive = qa.classList.contains('active');
+            const overviewInactive = !overview.classList.contains('active');
+            const innerPanelStillActive = innerPanel.classList.contains('active');
+
+            // Filter to needs-review, search "Gauss", then clear search
+            document.getElementById('filter-review').click();
+            const q1 = document.getElementById('q1');
+            const q2 = document.getElementById('q2');
+            const search = document.getElementById('searchInput');
+            search.value = 'Gauss';
+            search.dispatchEvent({ type: 'input', target: search });
+            search.value = '';
+            search.dispatchEvent({ type: 'input', target: search });
+            const q2StillFilteredAfterSearchClear = q2.classList.contains('hidden-by-filter');
+            const q1VisibleAfterSearchClear = !q1.classList.contains('hidden-by-filter') && !q1.classList.contains('hidden-by-search');
+
+            // Marking q1 mastered keeps it visible until re-filtered
+            document.getElementById('mark-q1').click();
+            const q1VisibleAfterMark = !q1.classList.contains('hidden-by-filter') && q1.classList.contains('mastered');
+
+            // Localized English fallback labels when data-show-label / data-hide-label omitted
+            const btn1 = document.getElementById('ans-btn-1');
+            btn1.click();
+            const openLabel = btn1.textContent;
+            btn1.click();
+            const closedLabel = btn1.textContent;
+
+            return {
+              autoActivatedOverview,
+              overviewActiveAfterInnerClick,
+              qaActive,
+              overviewInactive,
+              innerPanelStillActive,
+              q2StillFilteredAfterSearchClear,
+              q1VisibleAfterSearchClear,
+              q1VisibleAfterMark,
+              openLabel,
+              closedLabel,
+            };
+            """,
+        )
+        self.assertTrue(data["autoActivatedOverview"])
+        self.assertTrue(data["overviewActiveAfterInnerClick"])
+        self.assertTrue(data["qaActive"])
+        self.assertTrue(data["overviewInactive"])
+        self.assertTrue(data["innerPanelStillActive"])
+        self.assertTrue(data["q2StillFilteredAfterSearchClear"])
+        self.assertTrue(data["q1VisibleAfterSearchClear"])
+        self.assertTrue(data["q1VisibleAfterMark"])
+        self.assertEqual(data["openLabel"], "Hide Answer")
+        self.assertEqual(data["closedLabel"], "Show Answer")
 
 
 if __name__ == "__main__":

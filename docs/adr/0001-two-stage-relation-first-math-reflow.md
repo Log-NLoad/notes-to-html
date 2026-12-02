@@ -14,3 +14,4 @@ We render block equations using KaTeX inline mode paired with `\displaystyle`, t
 
 - Generated HTML must keep prose outside KaTeX and author block equations via `.tex-block` containers rather than raw `$$...$$` display mode when relation-first reflow is active.
 - Reflow must re-run via `requestAnimationFrame` whenever hidden containers (inactive tabs, collapsed answers, filtered search results) become visible.
+- *Amendment (ADR-0005):* Strictly for indivisible wide constructs (e.g. large matrices or `\begin{cases}`) that still overflow after Stage B, `assets/study-engine.js` adds an emergency step-down to `0.82em` (Stage C) and, only if still overflowing, a clearly visible contained horizontal scroll fallback (`.math-overflow-x`, Stage D). All normal equations still respect the `0.92em` **Readability Floor** with zero horizontal scrolling.

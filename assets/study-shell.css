@@ -102,7 +102,7 @@
 }
 
 html, body {
-  overflow-x: hidden;
+  overflow-x: clip;
   max-width: 100%;
 }
 
@@ -412,6 +412,35 @@ li {
   overflow: hidden;
 }
 
+.math-overflow-x {
+  display: block;
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.85) rgba(15, 23, 42, 0.25);
+  box-shadow: inset -14px 0 12px -10px rgba(148, 163, 184, 0.45);
+}
+
+.formula-block.math-overflow-x {
+  text-align: start;
+}
+
+.math-overflow-x::-webkit-scrollbar {
+  height: 8px;
+}
+
+.math-overflow-x::-webkit-scrollbar-track {
+  background: rgba(148, 163, 184, 0.16);
+  border-radius: 999px;
+}
+
+.math-overflow-x::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.72);
+  border-radius: 999px;
+}
+
 .formula-block .katex {
   color: var(--formula-fg);
   font-size: 1.15em;
@@ -717,6 +746,7 @@ details.solution > .solution-body {
   border-top: 1px dashed var(--border);
 }
 
+.diagram-box,
 .circuit-box {
   direction: ltr;
   text-align: center;
@@ -729,16 +759,18 @@ details.solution > .solution-body {
   overflow: hidden;
 }
 
-.circuit-box svg {
+main svg {
   max-width: 100%;
   height: auto;
 }
 
-.circuit-box svg text:not([fill]) {
+main svg text:not([fill]) {
   fill: currentColor;
 }
 
-.hidden {
+.hidden,
+.hidden-by-search,
+.hidden-by-filter {
   display: none !important;
 }
 
@@ -855,6 +887,7 @@ details.solution > .solution-body {
     border-radius: 6px;
   }
 
+  .diagram-box,
   .circuit-box {
     padding: 6px 2px;
   }
@@ -913,10 +946,15 @@ details.solution > .solution-body {
     font-size: 11pt;
     line-height: 1.55;
   }
+  .diagram-box,
   .circuit-box {
     background: #fff !important;
     color: #000 !important;
     border-color: #cbd5e1 !important;
+  }
+  .math-overflow-x {
+    overflow: visible !important;
+    box-shadow: none !important;
   }
   header {
     background: #fff !important;

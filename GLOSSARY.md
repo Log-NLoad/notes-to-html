@@ -51,3 +51,15 @@ _Avoid_: Blind generation
 **Document Verification Tier**:
 The two-level severity classification separating blocking structural invariants from non-blocking advisory lint hints so weaker-model quality checks never reject valid documents.
 _Avoid_: Flat error list, hard guardrail, blocking warning
+
+**Study Shell**:
+The self-contained offline HTML, CSS, and JavaScript wrapper (bundled fonts, KaTeX, theme tokens, header controls, and runtime) into which a **Content Fragment** is assembled.
+_Avoid_: Base template, wrapper page
+
+**Content Fragment**:
+The authored study body HTML—optionally including scoped `<style>` and interactive `<script>` blocks—passed to the bundler to produce a standalone study document.
+_Avoid_: Raw HTML, body snippet, main-only fragment
+
+**Study Engine**:
+The bundled client-side runtime exposed to offline interactive widgets for on-demand KaTeX rendering, **Relation-First Reflow**, and theme synchronization.
+_Avoid_: Reflow script, shell JS
