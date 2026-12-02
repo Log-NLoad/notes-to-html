@@ -11,7 +11,7 @@ An agent skill and offline bundler for converting class notes, whiteboard pictur
 - **Relation-First Mobile Math Reflow:** Renders block math with `displayMode: false` + `\displaystyle`, groups tokens at relational operators (`=`, `\implies`, `\to`, `<`, `>`), gently scales down only when needed (hard `0.92em` readability floor), and falls back to `+`/`-` wrapping only on segments that still exceed viewport width—eliminating horizontal scrolling on narrow phone screens.
 - **Legible Powers & Fractions:** Uses `\dfrac` and `\exp\!\left(...\right)` (paired with an automatic $\exp(u) = e^u$ clarity note check) plus minimum `.reset-size6` exponent/subscript scale floors (`0.78em` / `0.70em`).
 - **Interactive & Print-Ready:** Collapsible solutions, self-quiz/flashcard recall tracker, light/dark theme toggle, responsive mobile card-tables (`table.resp-table`), inline SVGs, and auto-expanded `@media print` styling.
-- **Strict Build & Verification Gate:** Node.js strict KaTeX parsing (`throwOnError: true, strict: "error"`), RTL/LTR math boundary checks, HTML escape checks, and self-containment checks.
+- **Strict Build & Verification Gate:** Node.js strict KaTeX parsing (`throwOnError: true, strict: "error"`), RTL/LTR math boundary checks, SVG theme-variable & layout readability checks, HTML escape checks, and self-containment checks.
 
 ## Repository Structure
 

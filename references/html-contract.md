@@ -28,9 +28,24 @@ Author only the inner `<main>` content HTML fragment; `scripts/build_html.py` wr
 
 ## 3. Core Components
 
-- **Section card & TOC:** `<nav class="toc">...` + `<article class="card searchable" id="sec-1">...`
+- **TOC & numbered section cards:** Number major sections sequentially (`۱.` / `1.`) and match them in `.toc-links`; number worked examples sequentially too (`مثال ۱:` / `Example 1:`):
+  ```html
+  <nav class="toc">
+    <div class="toc-title">فهرست سریع مباحث</div>
+    <div class="toc-links">
+      <a href="#sec-1">۱. عنوان مبحث اول</a>
+    </div>
+  </nav>
+  <article class="card searchable" id="sec-1">
+    <div class="card-header">
+      <h2>۱. عنوان مبحث اول</h2>
+      <span class="badge">فصل ۱</span>
+    </div>
+    ...
+  </article>
+  ```
 - **Callout boxes:** `.def-box` (definitions), `.note-box` (professor notes / exam emphasis), `.tip-box` (tricks/shortcuts), `.trap-box` (common exam mistakes).
-- **Source photo citation:** `<span class="source-tag">IMG_1234.jpg</span>`
+- **Source photo citation:** Use a single compact grouped tag such as `<span class="source-tag">IMG_1011–1040</span>` (or `اسلاید ۵ تا ۹` / `Pages 5–9`) in `.card-header` or one inline row instead of stacking raw filenames.
 - **Cheat sheet grid & rows:**
   ```html
   <div class="cheat-grid">
@@ -44,7 +59,7 @@ Author only the inner `<main>` content HTML fragment; `scripts/build_html.py` wr
   </div>
   ```
 - **Responsive card-tables (`<= 640px`):** Add `class="resp-table"` on `<table>` and `data-label="Column Header"` on every `<td>` (`<td class="nowrap-cell" data-label="...">` for short row labels).
-- **Inline vector diagrams:** Wrap `<svg viewBox="0 0 ...">` inside `<div class="circuit-box">` and add `direction="ltr"` on any `<text>` with math signs (`-a`, `P(Z < 1.65)`).
+- **Theme-adaptive inline SVGs:** Wrap `<svg viewBox="0 0 ...">` inside `<div class="circuit-box">` and style every `fill`/`stroke` with `currentColor` or theme CSS vars (`--muted`, `--primary`, `--accent`, `--warn`, `--danger`, `--purple`, `--surface-2`, `--border`, and `-soft` fills)—no hardcoded hex/rgb/named colors. Set explicit `text-anchor`, use `direction="rtl"` on Persian `<text>` and `direction="ltr"` on math-only `<text>`, leave generous padding so labels clear lines and box edges, and omit the SVG when a diagram is too dense to lay out cleanly.
 
 ## 4. Practice, Collapsible Solutions & Self-Quiz Tracker
 

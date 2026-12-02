@@ -21,7 +21,10 @@ Settle:
 3. **Output Mode:**
    - **Exam Study Guide (`guide`):** Three tabs (Summary, Formula Cheat Sheet, Practice & Self-Quiz) + live search.
    - **Lecture Notes (`notes`):** Single-scroll study notes with collapsible `<details class="solution">` blocks + optional companion `.md`.
-4. **Optional Interactive Features & Path:** Self-quiz recall tracker / flashcards (enabled by default on practice items), dark-mode toggle, and output `.html` path.
+4. **Optional Interactive Features & Output Path:** Self-quiz recall tracker / flashcards (enabled by default on practice items), dark-mode toggle, and output `.html` path. Match the target course folder's existing convention first; otherwise suggest a lowercase ASCII kebab-case path from these overridable defaults:
+   - **Session-based:** `notes/S##-<topic>.html` (or `guides/<scope>.html` for guides)
+   - **Topic-numbered:** `lessons/01-<topic>.html`
+   - **Flat:** `<scope>.html` in the course root
 
 ## Step 2: Author the Content Fragment
 
@@ -31,7 +34,7 @@ Read [html-contract.md](references/html-contract.md) for exact markup classes an
 - **KaTeX Everywhere:** Render every variable, unit power, fraction, integral, and equation via `.tex` or `.tex-block`; zero raw math or Unicode superscripts/fractions.
 - **Strict RTL/LTR Separation:** Keep `.tex` and `.tex-block` strictly ASCII/LaTeX-only (`direction: ltr`). Place all Persian prose outside math containers, escape `<`/`>` as `&lt;`/`&gt;`, and end Persian sentences on a Persian word/verb rather than a bare `.tex` + period.
 - **Large Powers & Fractions:** Use `\dfrac` for fractions and `\exp\!\left(...\right)` instead of nested fractions inside `e^{...}`. Whenever `\exp` replaces `e^`, include a brief note clarifying that $\exp(u) = e^u$.
-- **Mobile-Ready Visuals & Tables:** Use inline `<svg viewBox="...">` inside `.circuit-box` (with `direction="ltr"` on math `<text>` labels) and `table.resp-table` with `data-label` on every `<td>`.
+- **Mobile-Ready Visuals & Tables:** Use theme-adaptive inline `<svg viewBox="...">` inside `.circuit-box` (omit SVG if too dense) and `table.resp-table` with `data-label` on every `<td>`.
 
 ## Step 3: Build & Verify Offline Bundle
 
@@ -45,7 +48,7 @@ Read [html-contract.md](references/html-contract.md) for exact markup classes an
      --lang <fa|en> \
      --mode <guide|notes>
    ```
-2. Run the mandatory verification gate via [verify_html.py](scripts/verify_html.py) (self-containment, zero external URLs, zero stray control chars, strict ASCII/LaTeX inside KaTeX, `\exp` note check, and Node strict KaTeX parse validation):
+2. Run the mandatory verification gate via [verify_html.py](scripts/verify_html.py) (self-containment, math/RTL hygiene, SVG theme/layout, and Node strict KaTeX validation):
    ```bash
    python3 <skill-dir>/scripts/verify_html.py <output.html>
    ```

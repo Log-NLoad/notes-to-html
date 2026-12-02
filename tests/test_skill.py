@@ -12,15 +12,14 @@ VERIFY_SCRIPT = ROOT / "scripts" / "verify_html.py"
 
 
 class NotesToHtmlSkillTests(unittest.TestCase):
-    def build_and_verify(
+    def build_html(
         self, fragment: str, *, title: str, subtitle: str, lang: str, mode: str
-    ) -> subprocess.CompletedProcess[str]:
+    ) -> str:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
             frag_path = tmp_dir / "fragment.html"
             out_path = tmp_dir / "output.html"
             frag_path.write_text(fragment, encoding="utf-8")
-
             subprocess.run(
                 [
                     sys.executable,
@@ -42,6 +41,15 @@ class NotesToHtmlSkillTests(unittest.TestCase):
                 capture_output=True,
                 text=True,
             )
+            return out_path.read_text(encoding="utf-8")
+
+    def build_and_verify(
+        self, fragment: str, *, title: str, subtitle: str, lang: str, mode: str
+    ) -> subprocess.CompletedProcess[str]:
+        built = self.build_html(fragment, title=title, subtitle=subtitle, lang=lang, mode=mode)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "output.html"
+            out_path.write_text(built, encoding="utf-8")
             return subprocess.run(
                 [sys.executable, str(VERIFY_SCRIPT), str(out_path)],
                 capture_output=True,
@@ -134,6 +142,230 @@ class NotesToHtmlSkillTests(unittest.TestCase):
         res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("KaTeX strict parse failures", res.stderr)
+
+    def test_dark_mode_uses_theme_diagram_surface_and_dark_controls(self) -> None:
+        built = self.build_html(
+            '<article class="card"><span class="tex">x = 1</span></article>',
+            title="Dark Test",
+            subtitle="",
+            lang="en",
+            mode="notes",
+        )
+        self.assertIn("--diagram-bg:", built)
+        self.assertIn("background: var(--diagram-bg);", built)
+        self.assertIn("@media not print", built)
+        self.assertIn('html[data-theme="dark"] .search-box input', built)
+        self.assertIn("color-scheme: dark;", built)
+
+    def test_valid_theme_aware_svg_passes_verification(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">F = k q_1 q_2 / r^2</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 400 160" role="img" aria-label="Force diagram">
+              <rect x="20" y="20" width="140" height="44" rx="8" fill="var(--surface-2)" stroke="var(--primary)" stroke-width="2"/>
+              <text x="90" y="47" text-anchor="middle" direction="rtl" font-size="13" fill="currentColor">بار اول</text>
+              <line x1="160" y1="42" x2="260" y2="42" stroke="var(--accent)" stroke-width="2"/>
+              <text x="210" y="28" text-anchor="middle" direction="ltr" font-size="13" fill="var(--accent)">F12</text>
+              <circle cx="300" cy="42" r="10" fill="var(--danger)"/>
+              <text x="300" y="74" text-anchor="middle" direction="ltr" font-size="13" fill="var(--danger)">+q2</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="SVG OK", subtitle="", lang="fa", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_rejects_svg_without_viewbox(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg width="300" height="120">
+              <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)" stroke-width="2"/>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("viewBox", res.stderr)
+
+    def test_rejects_svg_hardcoded_colors(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 300 120">
+              <rect x="20" y="20" width="100" height="40" fill="#dbeafe" stroke="#1d4ed8"/>
+              <text x="70" y="45" text-anchor="middle" style="fill: #0f172a">Box</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("hardcoded color", res.stderr)
+
+    def test_rejects_svg_overlapping_text(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 400 180">
+              <text x="150" y="90" direction="ltr" font-size="13" fill="currentColor">C(sigma_ave,0)</text>
+              <text x="180" y="92" direction="ltr" font-size="12" fill="var(--accent)">2theta_p</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("overlapping text", res.stderr)
+
+    def test_rejects_svg_clipped_text(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 200 100">
+              <text x="160" y="50" direction="ltr" font-size="14" fill="currentColor">Long label outside viewBox</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("outside viewBox", res.stderr)
+
+    def test_rejects_svg_persian_text_with_ltr_direction(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 360 120">
+              <text x="180" y="60" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">مواد ترد (e &lt; 0.05)</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('direction="ltr"', res.stderr)
+
+    def test_rejects_svg_text_colliding_with_line(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 360 160">
+              <line x1="120" y1="20" x2="120" y2="140" stroke="var(--muted)" stroke-width="2"/>
+              <text x="105" y="80" direction="ltr" font-size="13" fill="currentColor">sigma_max</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("collides with line", res.stderr)
+
+    def test_rejects_svg_text_overflowing_rect(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 360 160">
+              <rect x="80" y="40" width="90" height="40" rx="6" fill="var(--surface-2)" stroke="var(--border)"/>
+              <text x="90" y="65" direction="ltr" font-size="13" fill="currentColor">Very Long Legend Label Exceeding Box</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("overflows containing <rect>", res.stderr)
+
+    def test_valid_svg_with_translate_tspan_and_rotated_label_passes(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">y = f(x)</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 360 180">
+              <g transform="translate(40, 20)">
+                <line x1="20" y1="130" x2="280" y2="130" stroke="var(--muted)" stroke-width="1.5"/>
+                <line x1="20" y1="130" x2="20" y2="10" stroke="var(--muted)" stroke-width="1.5"/>
+                <text x="6" y="70" transform="rotate(-90 6 70)" text-anchor="middle" direction="ltr" font-size="12" fill="currentColor">Stress (MPa)</text>
+                <rect x="80" y="30" width="140" height="44" rx="8" fill="var(--surface-2)" stroke="var(--border)"/>
+                <text x="150" y="48" text-anchor="middle" direction="ltr" font-size="12" fill="currentColor">
+                  <tspan x="150" dy="0">Line One</tspan>
+                  <tspan x="150" dy="16">Line Two</tspan>
+                </text>
+              </g>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_rejects_svg_invalid_viewbox_units_and_malformed_xml(self) -> None:
+        bad_vb = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 300px 120px">
+              <line x1="10" y1="60" x2="290" y2="60" stroke="var(--primary)"/>
+            </svg>
+          </div>
+        </article>
+        """
+        res_vb = self.build_and_verify(bad_vb, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res_vb.returncode, 0)
+        self.assertIn("viewBox", res_vb.stderr)
+
+        bad_xml = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 300 120"><line x1="10" y1="60" x2="290" y2="60"></svg>
+          </div>
+        </article>
+        """
+        res_xml = self.build_and_verify(bad_xml, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res_xml.returncode, 0)
+        self.assertIn("malformed XML", res_xml.stderr)
+
+    def test_valid_svg_html5_entities_rtl_anchor_and_grazing_near_miss_pass(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 360 140">
+              <line x1="40" y1="70" x2="320" y2="70" stroke="var(--muted)" stroke-width="1.5"/>
+              <text x="180" y="69" text-anchor="middle" direction="ltr" font-size="13" fill="currentColor">2 &times; 45&deg;</text>
+              <text x="340" y="110" text-anchor="start" direction="rtl" font-size="13" fill="currentColor">محور افقی نیرو</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="fa", mode="notes")
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_rejects_svg_vertical_rect_overflow(self) -> None:
+        fragment = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="circuit-box">
+            <svg viewBox="0 0 360 140">
+              <rect x="80" y="50" width="140" height="10" fill="var(--surface-2)" stroke="var(--border)"/>
+              <text x="150" y="61" text-anchor="middle" direction="ltr" font-size="18" fill="currentColor">Tall</text>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(fragment, title="T", subtitle="", lang="en", mode="notes")
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("overflows containing <rect>", res.stderr)
 
 
 if __name__ == "__main__":
