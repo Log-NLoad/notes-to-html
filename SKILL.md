@@ -14,7 +14,7 @@ Turn raw class notes, whiteboard photos, and professor PDFs into a single-file, 
 
 ## Step 1: Session Mini-Grill (1–3 Rounds)
 
-Run `python3 <skill-dir>/scripts/obsidian_vault.py --cwd .` silently first; if no vault is detected, stay silent about Obsidian. If a `grilling` skill exists, follow its frontier-round interview style (batching options with `ask_question`) for **1 to 3 rounds**. Skip items already specified upfront.
+Run `python3 <skill-dir>/scripts/obsidian_vault.py --cwd .` and `python3 <skill-dir>/scripts/prose_companion.py` silently first; stay silent about Obsidian if no vault is detected, and stay silent about `clean-prose` installation if it is already installed. If a `grilling` skill exists, follow its frontier-round interview style (batching options with `ask_question`) for **1 to 3 rounds**. Skip items already specified upfront.
 
 Settle:
 1. **Source Material & Session Scope:** Which files/photos/PDFs to include, and exact chapter/page/lecture boundaries (exclude out-of-scope material).
@@ -24,6 +24,7 @@ Settle:
    - **Lecture Notes (`notes`):** Single-scroll study notes with collapsible `<details class="solution">` blocks.
 4. **Optional Interactive Features & Output Path:** Self-quiz recall tracker / flashcards (enabled by default on practice items), interactive widgets or custom visuals, and output `.html` path. Match the target course folder's existing convention first; otherwise suggest lowercase ASCII kebab-case (`notes/S##-<topic>.html`, `guides/<scope>.html`, `lessons/01-<topic>.html`, or `<scope>.html`).
 5. **Obsidian Companion (only if a vault was detected):** Pre-select the active/most-recent vault, propose `Study Notes/<Course>/<Title>.md` (root/course overridable) as a default-on opt-in, and check collisions via `obsidian_vault.py` (`overwrite` / `save as new` / `skip`; never silently overwrite).
+6. **Prose Companion (only if `clean-prose` was not detected):** Offer a one-step `git clone <clone_url> <suggested_install_dir>` (from `prose_companion.py` JSON) for immediate use in this session, or skip for the session without blocking conversion.
 
 ## Step 2: Source Inventory & Content Fragment
 

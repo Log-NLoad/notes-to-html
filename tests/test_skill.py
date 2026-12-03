@@ -1239,6 +1239,21 @@ class BundlerExtensionAndShellIntegrityTests(SkillTestBase):
         self.assertIn('<button class="tab-btn" type="button" data-tab="cheat">2. Formula Sheet</button>', header_fallback)
         self.assertIn('<button class="tab-btn" type="button" data-tab="qa">3. Practice &amp; Quiz</button>', header_fallback)
 
+    def test_bundler_emits_ascii_digit_persian_default_tab_labels(self) -> None:
+        fa_fragment = """
+        <section id="tab-summary" class="tab-panel active"><p><span class="tex">x = 1</span></p></section>
+        <section id="tab-cheat" class="tab-panel"><p>فرمول‌ها</p></section>
+        <section id="tab-qa" class="tab-panel"><p>تمرین</p></section>
+        """
+        built_fa = self.build_html(fa_fragment, title="آمار", subtitle="فصل 1", lang="fa", mode="guide")
+        header_fa = built_fa.split("<header>", 1)[1].split("</header>", 1)[0]
+        self.assertIn('<button class="tab-btn active" type="button" data-tab="summary">1. خلاصه و مفاهیم</button>', header_fa)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="cheat">2. برگه فرمول</button>', header_fa)
+        self.assertIn('<button class="tab-btn" type="button" data-tab="qa">3. تمرین و خودآزمایی</button>', header_fa)
+        self.assertNotIn("۱.", header_fa)
+        self.assertNotIn("۲.", header_fa)
+        self.assertNotIn("۳.", header_fa)
+
     def test_bundler_generalized_bcp47_lang_and_dir_override(self) -> None:
         frag = '<article class="card"><p><span class="tex">E = mc^2</span></p></article>'
 

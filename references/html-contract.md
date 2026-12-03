@@ -51,29 +51,29 @@ Use these patterns by default for clean, readable, mobile-first notes. Deviating
 
 ### 3. Core Layout Components
 
-- **TOC & sequentially numbered section cards:** Number major sections sequentially (`۱.` / `1.`) and match them in `.toc-links`; number worked examples sequentially too (`مثال ۱:` / `Example 1:`):
+- **TOC & sequentially numbered section cards:** Number major sections sequentially (`1.`, `2.`, ...) using uniform ASCII digits and match them in `.toc-links`; number worked examples sequentially too (`مثال 1:` / `Example 1:`):
   ```html
   <nav class="toc">
     <div class="toc-title">فهرست سریع مباحث</div>
     <div class="toc-links">
-      <a href="#sec-1">۱. عنوان مبحث اول</a>
+      <a href="#sec-1">1. عنوان مبحث اول</a>
     </div>
   </nav>
   <article class="card searchable" id="sec-1">
     <div class="card-header">
-      <h2>۱. عنوان مبحث اول</h2>
-      <span class="badge">فصل ۱</span>
+      <h2>1. عنوان مبحث اول</h2>
+      <span class="badge">فصل 1</span>
     </div>
     ...
   </article>
   ```
 - **Callout boxes:** `.def-box` (definitions), `.note-box` (professor notes / exam emphasis), `.tip-box` (tricks/shortcuts), `.trap-box` (common exam mistakes).
-- **Source citation tag:** Use one compact grouped tag such as `<span class="source-tag">IMG_1011–1040</span>` (or `اسلاید ۵ تا ۹` / `Pages 5–9`) in `.card-header` or one inline row.
+- **Source citation tag:** Use one compact grouped tag such as `<span class="source-tag">IMG_1011–1040</span>` (or `اسلاید 5 تا 9` / `Pages 5–9`) in `.card-header` or one inline row.
 - **Formula Cheat Sheet grid:**
   ```html
   <div class="cheat-grid">
     <div class="cheat-card teal searchable">
-      <h3>عنوان <span class="badge badge-teal">فصل ۱</span></h3>
+      <h3>عنوان <span class="badge badge-teal">فصل 1</span></h3>
       <div class="formula-row">
         <span>قانون اهم</span>
         <span class="tex">V = I R</span>
@@ -122,7 +122,7 @@ Whenever `markQuizItem(...)` is used on `.qa-item` or `.flashcard` elements, pai
   <div class="qa-section" data-qtype="calc">
     <div class="qa-item searchable">
       <div class="qa-top">
-        <div class="qa-q">۱. صورت سوال...</div>
+        <div class="qa-q">1. صورت سوال...</div>
         <div class="qa-meta"><span class="badge badge-warn">مهم</span></div>
       </div>
       <button class="toggle-ans-btn" type="button" data-show-label="نمایش راهنمای پاسخ" data-hide-label="پنهان کردن پاسخ" onclick="toggleAnswer(this)">نمایش راهنمای پاسخ</button>
@@ -139,7 +139,7 @@ Whenever `markQuizItem(...)` is used on `.qa-item` or `.flashcard` elements, pai
 - **Lecture-mode worked example (`<details class="solution">`):**
   ```html
   <div class="example-block searchable">
-    <p><strong>مثال ۱:</strong> ...</p>
+    <p><strong>مثال 1:</strong> ...</p>
     <details class="solution">
       <summary>مشاهده راه‌حل گام‌به‌گام</summary>
       <div class="solution-body">...</div>

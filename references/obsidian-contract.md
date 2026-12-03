@@ -5,7 +5,7 @@ Rules for the hybrid **Obsidian Companion** pipeline (see [ADR-0006](../docs/adr
 ## Vault Path & Naming Convention
 
 - **Default path:** `Study Notes/<Course>/<Title>.md` (flat inside each course folder; `mode` lives in frontmatter and tags). Always confirm or allow overriding the vault, root folder, and course name in the **Session Mini-Grill**.
-- **Filenames:** Sanitized human-readable note titles (e.g., `S03 - RC Low-Pass Filter.md` or `جلسه ۰۳ - فیلتر پایین‌گذر RC.md`) so `[[wiki-links]]` and Quick Switcher read naturally.
+- **Filenames:** Sanitized human-readable note titles (e.g., `S03 - RC Low-Pass Filter.md` or `جلسه 03 - فیلتر پایین‌گذر RC.md`) so `[[wiki-links]]` and Quick Switcher read naturally.
 - **Collisions:** Never silently overwrite an existing note. `build_obsidian_md.py` defaults to `--on-collision error`; pass `--on-collision overwrite` or `--on-collision new` only after user confirmation.
 - **Attachments:** Extracted inline `<svg>` diagrams live in sibling `attachments/<final-stem-slug>-fig-##.svg` with transparent canvases and `@media (prefers-color-scheme: dark)` styling (zero unresolved `var(--...)` tokens).
 
