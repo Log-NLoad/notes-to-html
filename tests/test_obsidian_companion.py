@@ -366,9 +366,18 @@ class BuildObsidianMarkdownSeamTests(unittest.TestCase):
 class VerifyObsidianMarkdownSeamTests(unittest.TestCase):
     """Seam 3: verify_obsidian_md.py CLI two-tier blocking/advisory verification gate."""
 
-    def _run_verify(self, note_path: Path, *extra_args: str) -> subprocess.CompletedProcess:
+    def _run_verify(
+        self,
+        note_path: Path,
+        *extra_args: str,
+        prose_check: bool = False,
+    ) -> subprocess.CompletedProcess:
+        cmd = [sys.executable, str(VERIFY_MD_SCRIPT)]
+        if not prose_check:
+            cmd.append("--no-prose-check")
+        cmd.extend([*extra_args, str(note_path)])
         return subprocess.run(
-            [sys.executable, str(VERIFY_MD_SCRIPT), *extra_args, str(note_path)],
+            cmd,
             capture_output=True,
             text=True,
             check=False,
@@ -499,6 +508,152 @@ class VerifyObsidianMarkdownSeamTests(unittest.TestCase):
             verified = self._run_verify(note_path, "--strict")
             self.assertEqual(verified.returncode, 0, msg=verified.stdout + verified.stderr)
             self.assertIn("PASSED", verified.stdout)
+
+    def test_prose_companion_hook_absent_skip_opt_out_and_advisory_strict_promotion(self) -> None:
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        import verify_obsidian_md
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            note = base / "Clean Note.md"
+            note.write_text(
+                "---\n"
+                'title: "Clean Note"\n'
+                'course: "Signals"\n'
+                "mode: notes\n"
+                "---\n\n"
+                "# Clean Note\n\n"
+                "Voltage and current follow $V = IR$.\n",
+                encoding="utf-8",
+            )
+
+            empty_root = base / "empty-skills"
+            empty_root.mkdir()
+            missing_cli = base / "missing" / "clean_prose.py"
+
+            # Absent via empty skill root -> silent skip, passes --strict
+            res_empty = self._run_verify(
+                note, "--strict", "--prose-skill-root", str(empty_root), prose_check=True
+            )
+            self.assertEqual(res_empty.returncode, 0, msg=res_empty.stdout + res_empty.stderr)
+            self.assertIn("PASSED (0 errors, 0 warnings)", res_empty.stdout)
+
+            # Absent via nonexistent injectable CLI -> silent skip, passes --strict
+            res_missing = self._run_verify(
+                note, "--strict", "--prose-cli", str(missing_cli), prose_check=True
+            )
+            self.assertEqual(res_missing.returncode, 0, msg=res_missing.stdout + res_missing.stderr)
+            self.assertIn("PASSED (0 errors, 0 warnings)", res_missing.stdout)
+
+            # Auto-detected skill stub emitting surface diff + prose warning -> advisory only, fails --strict
+            skill_root = base / "skills"
+            stub_cli = skill_root / "clean-prose" / "scripts" / "clean_prose.py"
+            stub_cli.parent.mkdir(parents=True)
+            stub_cli.write_text(
+                "import json, sys\n"
+                "payload = {\n"
+                "  'changed': True,\n"
+                "  'surface_diff_count': 1,\n"
+                "  'surface_diffs': [{'line': 8, 'before': 'كتاب', 'after': 'کتاب'}],\n"
+                "  'warnings': [{'code': 'PROSE_EN_CLICHE', 'line': 8, 'message': 'Avoid cliche.', 'guidance': 'Be direct.'}],\n"
+                "  'exit_code': 1,\n"
+                "}\n"
+                "print(json.dumps(payload, ensure_ascii=False))\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+
+            advisory = self._run_verify(
+                note, "--prose-skill-root", str(skill_root), prose_check=True
+            )
+            self.assertEqual(advisory.returncode, 0, msg=advisory.stdout + advisory.stderr)
+            self.assertIn("PASSED WITH WARNINGS", advisory.stdout)
+            self.assertIn("1 unnormalized surface diff(s)", advisory.stdout)
+            self.assertIn("PROSE_EN_CLICHE", advisory.stdout)
+            self.assertNotIn("ERROR:", advisory.stdout)
+
+            strict = self._run_verify(
+                note, "--strict", "--prose-skill-root", str(skill_root), prose_check=True
+            )
+            self.assertEqual(strict.returncode, 1)
+            self.assertIn("[strict]", strict.stdout)
+            self.assertIn("PROSE_EN_CLICHE", strict.stdout)
+
+            # Opt-out via CLI --no-prose-check and Python API prose_check=False
+            opt_out_cli = self._run_verify(
+                note, "--strict", "--prose-cli", str(stub_cli), prose_check=False
+            )
+            self.assertEqual(opt_out_cli.returncode, 0, msg=opt_out_cli.stdout + opt_out_cli.stderr)
+            self.assertIn("PASSED (0 errors, 0 warnings)", opt_out_cli.stdout)
+
+            api_report = verify_obsidian_md.verify_markdown(
+                note, prose_check=False, prose_cli=stub_cli
+            )
+            self.assertEqual(api_report.errors, ())
+            self.assertEqual(api_report.warnings, ())
+
+    def test_prose_companion_hook_live_end_to_end_obsidian_integration(self) -> None:
+        if str(ROOT / "scripts") not in sys.path:
+            sys.path.insert(0, str(ROOT / "scripts"))
+        import prose_companion
+
+        info = prose_companion.discover_prose_companion(skill_roots=[ROOT.parent])
+        if not info["installed"] or not info["cli_path"]:
+            self.skipTest("sibling clean-prose repository is not present")
+        live_cli = Path(info["cli_path"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            clean_note = base / "Clean Persian Companion.md"
+            clean_note.write_text(
+                "---\n"
+                'title: "فیلتر پایین‌گذر RC"\n'
+                'course: "Signals"\n'
+                "mode: notes\n"
+                "---\n\n"
+                "# فیلتر پایین‌گذر RC\n\n"
+                "مدار فیلتر پایین‌گذر (Low-Pass Filter) سیگنال‌های فرکانس بالا را تضعیف می‌کند و فرکانس قطع آن برابر $f_c = \\dfrac{1}{2 \\pi R C}$ است.\n\n"
+                "> [!example]- محاسبه پاسخ\n"
+                "> مسئله‌ای که در جلسه 3 بررسی می‌شود با رابطه زیر حل می‌شود:\n"
+                "> $$\n"
+                "> H(j\\omega) = \\dfrac{1}{1 + j\\omega R C}\n"
+                "> $$\n",
+                encoding="utf-8",
+            )
+            res_clean = self._run_verify(
+                clean_note, "--strict", "--prose-cli", str(live_cli), prose_check=True
+            )
+            self.assertEqual(res_clean.returncode, 0, msg=res_clean.stdout + res_clean.stderr)
+            self.assertIn("PASSED (0 errors, 0 warnings)", res_clean.stdout)
+
+            dirty_note = base / "Dirty Companion.md"
+            dirty_note.write_text(
+                "---\n"
+                'title: "Dirty Note"\n'
+                'course: "Signals"\n'
+                "mode: notes\n"
+                "---\n\n"
+                "# Dirty Note\n\n"
+                "> [!note] نکته جلسه\n"
+                "> در جلسه ۱۲ كتاب ها بررسی می شود.\n\n"
+                "We delve into the circuit equations to compute $V = IR$.\n",
+                encoding="utf-8",
+            )
+            res_warn = self._run_verify(
+                dirty_note, "--prose-cli", str(live_cli), prose_check=True
+            )
+            self.assertEqual(res_warn.returncode, 0, msg=res_warn.stdout + res_warn.stderr)
+            self.assertIn("PASSED WITH WARNINGS", res_warn.stdout)
+            self.assertIn("[clean-prose]", res_warn.stdout)
+            self.assertIn("unnormalized surface diff(s)", res_warn.stdout)
+            self.assertIn("PROSE_EN_CLICHE", res_warn.stdout)
+
+            res_strict = self._run_verify(
+                dirty_note, "--strict", "--prose-cli", str(live_cli), prose_check=True
+            )
+            self.assertEqual(res_strict.returncode, 1)
+            self.assertIn("[strict]", res_strict.stdout)
 
 
 if __name__ == "__main__":

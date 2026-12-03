@@ -71,3 +71,7 @@ _Avoid_: Raw HTML, body snippet, main-only fragment
 **Study Engine**:
 The bundled client-side runtime exposed to offline interactive widgets for on-demand KaTeX rendering, **Relation-First Reflow**, and theme synchronization.
 _Avoid_: Reflow script, shell JS
+
+**Prose Companion**:
+An optional external bilingual writing skill paired with a conversion run for deterministic surface typography cleanup and non-blocking prose quality diagnostics.
+_Avoid_: Built-in humanizer, prose filter

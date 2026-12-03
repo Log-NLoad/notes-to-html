@@ -3,6 +3,7 @@
 
 import argparse
 import colorsys
+from collections.abc import Sequence
 from dataclasses import dataclass
 import html
 from html.entities import html5 as HTML5_ENTITIES
@@ -15,6 +16,11 @@ import tempfile
 import xml.etree.ElementTree as ET
 from html.parser import HTMLParser
 from pathlib import Path
+
+try:
+    from prose_companion import add_prose_check_args, run_prose_check
+except ImportError:  # pragma: no cover
+    from scripts.prose_companion import add_prose_check_args, run_prose_check
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 KATEX_JS = SKILL_DIR / "assets" / "katex.min.js"
@@ -885,7 +891,13 @@ def verify_svgs(body: str) -> tuple[list[str], list[str]]:
     return errors, warnings
 
 
-def verify_file(path: Path) -> VerificationReport:
+def verify_file(
+    path: Path,
+    *,
+    prose_check: bool = True,
+    prose_cli: Path | None = None,
+    prose_skill_roots: Sequence[Path] | None = None,
+) -> VerificationReport:
     errors: list[str] = []
     warnings: list[str] = []
     text = path.read_text(encoding="utf-8")
@@ -1059,6 +1071,22 @@ def verify_file(path: Path) -> VerificationReport:
                 f"JavaScript syntax error in <script type=\"module\"> #{idx} (line {line}): {err_line}"
             )
 
+    # 10. Optional Prose Companion advisory hook (scoped strictly to <main> on built bundles)
+    prose_input = (
+        ("\n" * text[: body_match.start()].count("\n")) + body_match.group(0)
+        if body_match is not None
+        else text
+    )
+    warnings.extend(
+        run_prose_check(
+            doc_format="html",
+            text=prose_input,
+            prose_check=prose_check,
+            prose_cli=prose_cli,
+            skill_roots=prose_skill_roots,
+        )
+    )
+
     return VerificationReport(errors=tuple(errors), warnings=tuple(warnings))
 
 
@@ -1070,9 +1098,15 @@ def main() -> None:
         action="store_true",
         help="Promote advisory lint warnings to blocking verification failures.",
     )
+    add_prose_check_args(parser)
     args = parser.parse_args()
 
-    report = verify_file(Path(args.html_file))
+    report = verify_file(
+        Path(args.html_file),
+        prose_check=not args.no_prose_check,
+        prose_cli=args.prose_cli,
+        prose_skill_roots=args.prose_skill_root,
+    )
     if report.errors:
         print("VERIFICATION FAILED:", file=sys.stderr)
         for e in report.errors:

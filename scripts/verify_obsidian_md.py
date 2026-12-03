@@ -4,10 +4,16 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Sequence
 from dataclasses import dataclass
 import re
 import sys
 from pathlib import Path
+
+try:
+    from prose_companion import add_prose_check_args, run_prose_check
+except ImportError:  # pragma: no cover
+    from scripts.prose_companion import add_prose_check_args, run_prose_check
 
 _REQUIRED_FM_KEYS = ("title", "course", "mode")
 _LEAKED_HTML_RE = re.compile(
@@ -131,7 +137,13 @@ def _resolve_embed_path(note_path: Path, target: str) -> Path | None:
     return None
 
 
-def verify_markdown(note_path: Path) -> VerificationReport:
+def verify_markdown(
+    note_path: Path,
+    *,
+    prose_check: bool = True,
+    prose_cli: Path | None = None,
+    prose_skill_roots: Sequence[Path] | None = None,
+) -> VerificationReport:
     """Return a frozen VerificationReport(errors, warnings) for an Obsidian Companion note."""
     errors: list[str] = []
     warnings: list[str] = []
@@ -224,6 +236,17 @@ def verify_markdown(note_path: Path) -> VerificationReport:
                 f"Display math '$$' on line {i + 1} immediately follows a callout/blockquote without a '> ' prefix."
             )
 
+    # Advisory: optional Prose Companion check on the Markdown note
+    warnings.extend(
+        run_prose_check(
+            doc_format="md",
+            file_path=note_path,
+            prose_check=prose_check,
+            prose_cli=prose_cli,
+            skill_roots=prose_skill_roots,
+        )
+    )
+
     return VerificationReport(errors=tuple(errors), warnings=tuple(warnings))
 
 
@@ -237,13 +260,19 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Promote advisory warnings to blocking errors",
     )
+    add_prose_check_args(parser)
     args = parser.parse_args(argv)
 
     if not args.note.is_file():
         print(f"FAILED: File not found: {args.note}", file=sys.stderr)
         return 1
 
-    report = verify_markdown(args.note)
+    report = verify_markdown(
+        args.note,
+        prose_check=not args.no_prose_check,
+        prose_cli=args.prose_cli,
+        prose_skill_roots=args.prose_skill_root,
+    )
     errors = list(report.errors)
     warnings = list(report.warnings)
 

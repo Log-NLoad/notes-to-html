@@ -75,6 +75,9 @@ class SkillTestBase(unittest.TestCase):
         lang: str,
         mode: str,
         strict: bool = False,
+        prose_check: bool = False,
+        prose_cli: Path | None = None,
+        prose_skill_roots: list[Path] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         built = self.build_html(
             fragment,
@@ -89,6 +92,13 @@ class SkillTestBase(unittest.TestCase):
             cmd = [sys.executable, str(VERIFY_SCRIPT)]
             if strict:
                 cmd.append("--strict")
+            if not prose_check:
+                cmd.append("--no-prose-check")
+            if prose_cli is not None:
+                cmd.extend(["--prose-cli", str(prose_cli)])
+            if prose_skill_roots is not None:
+                for root in prose_skill_roots:
+                    cmd.extend(["--prose-skill-root", str(root)])
             cmd.append(str(out_path))
             return subprocess.run(
                 cmd,
@@ -96,11 +106,23 @@ class SkillTestBase(unittest.TestCase):
                 text=True,
             )
 
-    def verify_report(self, built_html: str) -> verify_html.VerificationReport:
+    def verify_report(
+        self,
+        built_html: str,
+        *,
+        prose_check: bool = False,
+        prose_cli: Path | None = None,
+        prose_skill_roots: list[Path] | None = None,
+    ) -> verify_html.VerificationReport:
         with tempfile.TemporaryDirectory() as tmp:
             out_path = Path(tmp) / "output.html"
             out_path.write_text(built_html, encoding="utf-8")
-            return verify_html.verify_file(out_path)
+            return verify_html.verify_file(
+                out_path,
+                prose_check=prose_check,
+                prose_cli=prose_cli,
+                prose_skill_roots=prose_skill_roots,
+            )
 
     def assert_advisory_warning(
         self,
@@ -729,6 +751,213 @@ class AdvisoryLintTests(SkillTestBase):
         </article>
         """
         self.assert_advisory_warning(missing_review_filter, "needs-review")
+
+    def test_prose_companion_hook_silent_skip_when_absent_and_opt_out_determinism(self) -> None:
+        fragment = '<article class="card"><p>Simple note with <span class="tex">x = 1</span>.</p></article>'
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            empty_root = base / "empty-skills"
+            empty_root.mkdir()
+            missing_cli = base / "missing" / "clean_prose.py"
+
+            # Absent via empty skill root -> silent skip, zero warnings even under --strict
+            res_empty = self.build_and_verify(
+                fragment,
+                title="Absent Root",
+                subtitle="",
+                lang="en",
+                mode="notes",
+                strict=True,
+                prose_check=True,
+                prose_skill_roots=[empty_root],
+            )
+            self.assertEqual(res_empty.returncode, 0, msg=res_empty.stderr)
+            self.assertIn("ALL CHECKS PASSED.", res_empty.stdout)
+
+            # Absent via nonexistent injectable CLI -> silent skip
+            res_missing = self.build_and_verify(
+                fragment,
+                title="Missing CLI",
+                subtitle="",
+                lang="en",
+                mode="notes",
+                strict=True,
+                prose_check=True,
+                prose_cli=missing_cli,
+            )
+            self.assertEqual(res_missing.returncode, 0, msg=res_missing.stderr)
+            self.assertIn("ALL CHECKS PASSED.", res_missing.stdout)
+
+            # Stub that would emit warnings & surface diffs, suppressed by opt-out flag/API
+            stub_cli = base / "stub_clean_prose.py"
+            stub_cli.write_text(
+                "import json, sys\n"
+                "payload = {\n"
+                "  'changed': True,\n"
+                "  'surface_diff_count': 1,\n"
+                "  'surface_diffs': [{'line': 1, 'before': 'a', 'after': 'b'}],\n"
+                "  'warnings': [{'code': 'PROSE_EN_CLICHE', 'line': 1, 'message': 'Cliche', 'guidance': 'Rewrite'}],\n"
+                "  'exit_code': 1,\n"
+                "}\n"
+                "print(json.dumps(payload))\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            res_opt_out = self.build_and_verify(
+                fragment,
+                title="Opt Out",
+                subtitle="",
+                lang="en",
+                mode="notes",
+                strict=True,
+                prose_check=False,
+                prose_cli=stub_cli,
+            )
+            self.assertEqual(res_opt_out.returncode, 0, msg=res_opt_out.stderr)
+            self.assertIn("ALL CHECKS PASSED.", res_opt_out.stdout)
+
+            built = self.build_html(fragment, title="API Opt Out", subtitle="", lang="en", mode="notes")
+            api_report = self.verify_report(built, prose_check=False, prose_cli=stub_cli)
+            self.assertEqual(api_report.errors, ())
+            self.assertEqual(api_report.warnings, ())
+
+    def test_prose_companion_hook_maps_surface_diffs_and_warnings_as_advisory_and_scopes_to_main(self) -> None:
+        fragment = (
+            '<article class="card">'
+            "<p>INSIDE_MAIN_MARKER <span class=\"tex\">x = 1</span></p>"
+            "</article>"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            skill_root = base / "skills"
+            stub_cli = skill_root / "clean-prose" / "scripts" / "clean_prose.py"
+            stub_cli.parent.mkdir(parents=True)
+            captured_path = base / "captured.txt"
+            stub_cli.write_text(
+                "import json, pathlib, sys\n"
+                "text = sys.stdin.read()\n"
+                f"pathlib.Path({str(captured_path)!r}).write_text(text, encoding='utf-8')\n"
+                "payload = {\n"
+                "  'changed': True,\n"
+                "  'surface_diff_count': 2,\n"
+                "  'surface_diffs': [\n"
+                "    {'line': 10, 'before': 'كتاب', 'after': 'کتاب'},\n"
+                "    {'line': 12, 'before': '۱۲', 'after': '12'},\n"
+                "  ],\n"
+                "  'warnings': [\n"
+                "    {\n"
+                "      'code': 'PROSE_EN_CLICHE',\n"
+                "      'line': 11,\n"
+                "      'message': 'Avoid cliché phrase.',\n"
+                "      'guidance': 'State directly.',\n"
+                "    }\n"
+                "  ],\n"
+                "  'exit_code': 1,\n"
+                "}\n"
+                "print(json.dumps(payload, ensure_ascii=False))\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+
+            advisory = self.build_and_verify(
+                fragment,
+                title="OUTSIDE_HEADER_MARKER",
+                subtitle="OUTSIDE_SUBTITLE_MARKER",
+                lang="en",
+                mode="notes",
+                strict=False,
+                prose_check=True,
+                prose_skill_roots=[skill_root],
+            )
+            self.assertEqual(advisory.returncode, 0, msg=advisory.stderr)
+            self.assertIn("PASSED WITH WARNINGS", advisory.stdout)
+            self.assertIn("2 unnormalized surface diff(s)", advisory.stderr)
+            self.assertIn("PROSE_EN_CLICHE", advisory.stderr)
+            self.assertNotIn("VERIFICATION FAILED:", advisory.stderr)
+
+            captured = captured_path.read_text(encoding="utf-8")
+            self.assertIn("INSIDE_MAIN_MARKER", captured)
+            self.assertIn("<main", captured)
+            self.assertNotIn("OUTSIDE_HEADER_MARKER", captured)
+            self.assertNotIn("OUTSIDE_SUBTITLE_MARKER", captured)
+            self.assertNotIn("data:font/woff2", captured)
+
+            strict = self.build_and_verify(
+                fragment,
+                title="OUTSIDE_HEADER_MARKER",
+                subtitle="OUTSIDE_SUBTITLE_MARKER",
+                lang="en",
+                mode="notes",
+                strict=True,
+                prose_check=True,
+                prose_skill_roots=[skill_root],
+            )
+            self.assertEqual(strict.returncode, 1)
+            self.assertIn("strict mode", strict.stderr)
+            self.assertIn("PROSE_EN_CLICHE", strict.stderr)
+
+    def test_prose_companion_hook_live_end_to_end_html_integration(self) -> None:
+        import prose_companion
+
+        info = prose_companion.discover_prose_companion(skill_roots=[ROOT.parent])
+        if not info["installed"] or not info["cli_path"]:
+            self.skipTest("sibling clean-prose repository is not present")
+        live_cli = Path(info["cli_path"])
+
+        # Dirty header chrome outside <main>, clean <main> -> passes --strict cleanly
+        clean_fragment = (
+            '<article class="card">'
+            "<p>Ohm's law relates voltage and current via <span class=\"tex\">V = I R</span>.</p>"
+            "</article>"
+        )
+        res_clean = self.build_and_verify(
+            clean_fragment,
+            title="مقدمه كتاب ۱۲ delve into",
+            subtitle="توسط سیستم انجام شد",
+            lang="fa",
+            mode="notes",
+            strict=True,
+            prose_check=True,
+            prose_cli=live_cli,
+        )
+        self.assertEqual(res_clean.returncode, 0, msg=res_clean.stdout + res_clean.stderr)
+        self.assertIn("ALL CHECKS PASSED.", res_clean.stdout)
+
+        # Unnormalized Persian surface + English cliché inside <main> -> advisory by default, fails --strict
+        dirty_fragment = (
+            '<article class="card">'
+            "<p>در جلسه ۱۲ كتاب ها بررسی می شود و مقدار <span class=\"tex\">x = 2</span> است.</p>"
+            "<p>We delve into the circuit response to compute the voltage gain.</p>"
+            "</article>"
+        )
+        res_warn = self.build_and_verify(
+            dirty_fragment,
+            title="Live Test",
+            subtitle="",
+            lang="fa",
+            mode="notes",
+            strict=False,
+            prose_check=True,
+            prose_cli=live_cli,
+        )
+        self.assertEqual(res_warn.returncode, 0, msg=res_warn.stdout + res_warn.stderr)
+        self.assertIn("PASSED WITH WARNINGS", res_warn.stdout)
+        self.assertIn("[clean-prose]", res_warn.stderr)
+        self.assertIn("unnormalized surface diff(s)", res_warn.stderr)
+        self.assertIn("PROSE_EN_CLICHE", res_warn.stderr)
+
+        res_strict = self.build_and_verify(
+            dirty_fragment,
+            title="Live Test",
+            subtitle="",
+            lang="fa",
+            mode="notes",
+            strict=True,
+            prose_check=True,
+            prose_cli=live_cli,
+        )
+        self.assertEqual(res_strict.returncode, 1)
+        self.assertIn("strict mode", res_strict.stderr)
 
 
 class CreativeValidRegressionTests(SkillTestBase):

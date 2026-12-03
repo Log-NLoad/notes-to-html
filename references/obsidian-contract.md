@@ -28,11 +28,12 @@ Rules for the hybrid **Obsidian Companion** pipeline (see [ADR-0006](../docs/adr
      --html-path <output.html> \
      --on-collision <error|overwrite|new>
    ```
-2. **Stage 2 — Agent Enrichment:** See guidelines below.
+2. **Stage 2 — Agent Enrichment (+ Prose Companion pass when `clean-prose` is installed):** See guidelines below.
 3. **Stage 3 — Two-tier Markdown Verification:**
    ```bash
    python3 <skill-dir>/scripts/verify_obsidian_md.py "<note-path>"
    ```
+   (When `clean-prose` is installed, `verify_obsidian_md.py` auto-runs it as a non-blocking advisory check; pass `--no-prose-check` to opt out.)
 
 ## Stage 2: Agent Enrichment Guidelines
 
@@ -46,4 +47,5 @@ After `scripts/build_obsidian_md.py` generates the base Markdown:
    - Keep inline math as `$...$` and display math as fenced multi-line `$$\n...\n$$`.
    - Inside callouts (`> [!example]- ...`), ensure every line of a `$$` block is prefixed with `> `.
    - Avoid KaTeX-only macros (`\htmlClass`, `\htmlId`, `\htmlStyle`, `\htmlData`, `\KaTeX`).
-4. **Verify:** Run `python3 <skill-dir>/scripts/verify_obsidian_md.py <note.md>` and fix all blocking errors (and unintended advisory warnings) before finishing.
+4. **Prose Companion pass (when `clean-prose` is installed):** After Stage 2 enrichment, run `python3 <cli_path> --fix "<note-path>"` (from `prose_companion.py`) and complete one focused prose & English-term gloss review pass over any enriched prose or headings per `clean-prose`'s `SKILL.md` without altering numbers, signs, equations, `[[wiki-links]]`, or verbatim quotes.
+5. **Verify:** Run `python3 <skill-dir>/scripts/verify_obsidian_md.py <note.md>` and fix all blocking errors (and unintended advisory warnings) before finishing.

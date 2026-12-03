@@ -38,6 +38,7 @@ Settle:
    - Recreate every class diagram, geometric figure, or sketch from the **Source Material** as a normalized, self-contained inline `<svg>`—leave none out.
    - For **Lecture Notes (`notes`)**, meet this baseline floor unless opted out in Step 1: TOC + numbered sections, inline `<svg>` figures for all geometry/visual problems, collapsible `<details class="solution">` derivations, a compact **Formula Cheat Sheet** summary card, and a wired **Self-Quiz Recall Tracker** (`#quizScore` + `needs-review` filter) on practice items.
    - **Completion check:** Before building, verify every sign, subscript, target variable, diagram, and **Missing Context Marker** against the **Source Inventory** / **Source Material**.
+4. **Prose Companion Pass (when `clean-prose` is installed):** Before bundling (preserving 1:1 parity with Stage 1 **Obsidian Companion**), run `python3 <cli_path> --fix <fragment.html>` (from `prose_companion.py`) and complete one focused prose & English-term gloss review pass per `clean-prose`'s `SKILL.md` without altering numbers, signs, equations, or quotes.
 
 ## Step 3: Build & Verify Offline Bundle
 
@@ -58,8 +59,8 @@ Settle:
    ```
 3. Handle the two verification tiers distinctly:
    - **Blocking errors (non-zero exit):** Fix every reported error and re-verify until zero blocking errors remain.
-   - **Advisory warnings (exit `0`, `PASSED WITH WARNINGS`):** Review each warning intentionally—fix unintended regressions (e.g., cross-SVG markers, external SVG classes, half-wired quiz tracker, dark-mode contrast), and keep intentional domain or creative choices (e.g., math-free humanities notes). Pass `--strict` only when you want warnings promoted to errors.
+   - **Advisory warnings (exit `0`, `PASSED WITH WARNINGS`):** Review each warning intentionally—fix unintended regressions (e.g., cross-SVG markers, external SVG classes, half-wired quiz tracker, dark-mode contrast, or auto-detected `clean-prose` findings on `<main>`), and keep intentional domain or creative choices (e.g., math-free humanities notes). Pass `--strict` to promote warnings to errors, or `--no-prose-check` to skip the optional prose hook.
 
 ## Step 4: Optional Obsidian Companion Export
 
-If the user opted in during Step 1, follow [obsidian-contract.md](references/obsidian-contract.md): convert the verified **Content Fragment** via `scripts/build_obsidian_md.py`, enrich frontmatter `tags`/`aliases` and vault-aware `[[wiki-links]]`, and verify with `scripts/verify_obsidian_md.py`. Remove temporary fragment and inventory files (`.scratch/content.html`, `.scratch/source-inventory.md`) once all verifications pass.
+If the user opted in during Step 1, follow [obsidian-contract.md](references/obsidian-contract.md): convert the verified **Content Fragment** via `scripts/build_obsidian_md.py`, enrich frontmatter `tags`/`aliases` and vault-aware `[[wiki-links]]`, run `clean-prose --fix` + focused prose/gloss review on the note when `clean-prose` is installed, and verify with `scripts/verify_obsidian_md.py` (which auto-runs advisory `clean-prose` checks when installed). Remove temporary fragment and inventory files (`.scratch/content.html`, `.scratch/source-inventory.md`) once all verifications pass.
