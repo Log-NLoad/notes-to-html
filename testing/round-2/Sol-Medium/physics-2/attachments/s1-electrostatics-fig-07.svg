@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 310" role="img" width="600" height="310">
+  <style>
+@media (prefers-color-scheme: dark) {
+  svg { color: #d4dce8; }
+  [stroke="#1e293b"], [stroke="#111827"], [stroke="#000"], [stroke="#000000"], [stroke="black"] { stroke: #d4dce8 !important; }
+  [fill="#1e293b"], [fill="#111827"], [fill="#000"], [fill="#000000"], [fill="black"] { fill: #d4dce8 !important; }
+  [stroke="#0f172a"] { stroke: #e8eef6 !important; }
+  [fill="#0f172a"] { fill: #e8eef6 !important; }
+  [stroke="#475569"], [stroke="#64748b"] { stroke: #8d9cb3 !important; }
+  [fill="#475569"], [fill="#64748b"] { fill: #8d9cb3 !important; }
+  [stroke="#e2e8f0"], [stroke="#cbd5e1"] { stroke: #283347 !important; }
+  [fill="#ffffff"], [fill="#f8fafc"], [fill="#f6f8fb"] { fill: #131924 !important; }
+  [fill="#fafcff"] { fill: #1c2331 !important; }
+  [fill="#f0f4fa"] { fill: #202838 !important; }
+  [stroke="#1d4ed8"], [stroke="#2563eb"] { stroke: #75aef9 !important; }
+  [fill="#1d4ed8"], [fill="#2563eb"] { fill: #75aef9 !important; }
+  [fill="#dbeafe"] { fill: rgba(117, 174, 249, 0.14) !important; }
+  [stroke="#0f766e"], [stroke="#059669"] { stroke: #49cdb8 !important; }
+  [fill="#0f766e"], [fill="#059669"] { fill: #49cdb8 !important; }
+  [fill="#ccfbf1"] { fill: rgba(73, 205, 184, 0.13) !important; }
+  [stroke="#b45309"], [stroke="#d97706"] { stroke: #eab458 !important; }
+  [fill="#b45309"], [fill="#d97706"] { fill: #eab458 !important; }
+  [fill="#fef3c7"] { fill: rgba(234, 180, 88, 0.13) !important; }
+  [stroke="#b91c1c"], [stroke="#dc2626"] { stroke: #f0857d !important; }
+  [fill="#b91c1c"], [fill="#dc2626"] { fill: #f0857d !important; }
+  [fill="#fee2e2"] { fill: rgba(240, 133, 125, 0.13) !important; }
+  [stroke="#6d28d9"], [stroke="#7c3aed"] { stroke: #b59ff8 !important; }
+  [fill="#6d28d9"], [fill="#7c3aed"] { fill: #b59ff8 !important; }
+  [fill="#ede9fe"] { fill: rgba(181, 159, 248, 0.14) !important; }
+}
+  </style><title>+x</title><line x1="180" y1="70" x2="470" y2="70" stroke="currentColor" stroke-width="2"/><polygon points="470.0,70.0 458.9,74.7 458.9,65.3" fill="currentColor"/><line x1="180" y1="30" x2="180" y2="275" stroke="currentColor" stroke-width="2"/><polygon points="180.0,275.0 175.3,263.9 184.7,263.9" fill="currentColor"/><line x1="180" y1="70" x2="240" y2="130" stroke="currentColor" stroke-width="2"/><polygon points="240.0,130.0 228.9,125.5 235.5,118.9" fill="currentColor"/><line x1="180" y1="70" x2="330" y2="250" stroke="currentColor" stroke-width="2"/><polygon points="330.0,250.0 319.3,244.5 326.5,238.5" fill="currentColor"/><line x1="240" y1="70" x2="240" y2="130" stroke="currentColor" stroke-width="2"/><text x="500" y="75" direction="ltr" text-anchor="middle" font-size="16" fill="currentColor">+x</text><text x="140" y="30" direction="ltr" text-anchor="middle" font-size="16" fill="currentColor">+y</text><text x="280" y="135" direction="ltr" text-anchor="middle" font-size="16" fill="currentColor">F31 / 45 deg</text><text x="380" y="255" direction="ltr" text-anchor="middle" font-size="16" fill="currentColor">F net</text><text x="290" y="45" direction="ltr" text-anchor="middle" font-size="16" fill="currentColor">F32</text><text x="135" y="245" direction="ltr" text-anchor="middle" font-size="16" fill="currentColor">F34</text></svg>
