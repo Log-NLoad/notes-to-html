@@ -15,3 +15,7 @@ Single-context repo (`GLOSSARY.md` and `docs/adr/` at the repo root). See `docs/
 ### Local skill install
 
 The installed `notes-to-html` skill in this harness (`~/.gemini/antigravity-cli/skills/notes-to-html`) is a symlink to this repository, so edits here take effect immediately without copying files.
+
+### Implementation gate
+
+Wait for explicit user approval (e.g., `/implement` or a direct go-ahead) before modifying repository files; never begin implementing automatically after planning or grilling. Whenever implementing—whether triggered by `/implement` or plain-text approval—read and follow `~/.gemini/antigravity-cli/skills/implement/SKILL.md` end-to-end.
