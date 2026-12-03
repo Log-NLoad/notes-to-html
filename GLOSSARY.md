@@ -33,8 +33,12 @@ Reorganizing source material logically, filling skipped derivation steps, and si
 _Avoid_: Blind transcription, silent fabrication
 
 **Missing Context Marker**:
-An explicit placeholder inserted whenever source photographs or notes omit part of a problem statement, preventing invented exam prompts.
+An explicit placeholder inserted whenever source photographs or notes omit part of a problem statement, leave parameters unwritten on a qualitative sketch, or contain illegible values, preventing invented exam prompts or guessed data.
 _Avoid_: Guessed prompt, silent omission
+
+**Source Inventory**:
+A pre-authoring transcription record capturing every problem's givens, signs, subscripts, target variables, visual diagrams, and omitted or illegible items directly from visual or handwritten **Source Material** before **Editorial Expansion**.
+_Avoid_: Scratch dump, rough draft
 
 **Relation-First Reflow**:
 Reflowing overflowing equations cleanly after relational operators before falling back to binary operators only when an indivisible segment still exceeds viewport width.

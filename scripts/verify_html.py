@@ -22,6 +22,21 @@ KATEX_JS = SKILL_DIR / "assets" / "katex.min.js"
 RTL_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]")
 UNICODE_MATH_HACKS = re.compile(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿⁱ½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]")
 SVG_COLOR_ATTRS = ("fill", "stroke", "stop-color", "color")
+SVG_URL_REF_ATTRS = (
+    "marker-start",
+    "marker-mid",
+    "marker-end",
+    "fill",
+    "stroke",
+    "clip-path",
+    "mask",
+    "filter",
+)
+SVG_URL_REF_RE = re.compile(r"""url\(\s*["']?#([^"')\s]+)["']?\s*\)""", re.I)
+SVG_HREF_REF_TAGS = frozenset({"use", "textpath", "mpath"})
+CSS_CLASS_SELECTOR_RE = re.compile(r"\.([A-Za-z_-][A-Za-z0-9_-]*)")
+MARK_QUIZ_CALL_RE = re.compile(r"\bmarkQuizItem\s*\(")
+MARK_QUIZ_REVIEW_RE = re.compile(r"""\bmarkQuizItem\s*\([^)]*,\s*['"]review['"]\s*\)""")
 SVG_THEME_SAFE_KEYWORDS = frozenset(
     {"none", "transparent", "currentcolor", "inherit", "context-fill", "context-stroke"}
 )
@@ -81,6 +96,16 @@ EXTERNAL_RESOURCE_ATTRS: dict[str, tuple[str, ...]] = {
     "track": ("src",),
 }
 SRCSET_TAGS = frozenset({"img", "source"})
+EXECUTABLE_SCRIPT_TYPES = frozenset(
+    {
+        "",
+        "text/javascript",
+        "application/javascript",
+        "text/ecmascript",
+        "application/ecmascript",
+        "module",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -326,15 +351,86 @@ def _parse_style_dict(style_str: str) -> dict[str, str]:
     return out
 
 
-SVG_SKIP_RTL_TAGS = frozenset(
+SVG_NON_RENDERED_TAGS = frozenset(
     {"defs", "marker", "symbol", "pattern", "clippath", "title", "desc", "style", "script"}
 )
+
+
+def _collect_svg_external_class_warnings(root: ET.Element, idx: int, out: list[str]) -> None:
+    """Warn when elements inside an <svg> use CSS classes not defined in that <svg>'s own <style>."""
+    local_css_parts: list[str] = []
+    for el in root.iter():
+        if el.tag.split("}")[-1].lower() == "style":
+            local_css_parts.append("".join(el.itertext()))
+    local_css = CSS_COMMENT_RE.sub(" ", "\n".join(local_css_parts))
+    # Keep only selector portions (outside {...} declaration bodies)
+    selectors_only = re.sub(r"\{[^{}]*\}", " ", local_css)
+    local_classes = set(CSS_CLASS_SELECTOR_RE.findall(selectors_only))
+
+    missing: list[str] = []
+    seen: set[str] = set()
+    for el in root.iter():
+        if el is root:
+            continue
+        cls_attr = el.attrib.get("class", "")
+        if not cls_attr:
+            continue
+        for tok in cls_attr.split():
+            if tok and tok not in local_classes and tok not in seen:
+                seen.add(tok)
+                missing.append(tok)
+    if missing:
+        sample = ", ".join(f".{c}" for c in missing[:4])
+        extra = f" (+{len(missing) - 4} more)" if len(missing) > 4 else ""
+        out.append(
+            f"SVG #{idx}: uses class(es) {sample}{extra} not defined in this <svg>'s own <style>; "
+            "use SVG presentation attributes or a local <svg><style> so extracted SVGs stay self-contained."
+        )
+
+
+def _collect_svg_multi_subpath_marker_warnings(
+    el: ET.Element,
+    idx: int,
+    inherited_start: bool,
+    inherited_end: bool,
+    out: list[str],
+) -> None:
+    """Warn when a multi-subpath <path> uses marker-start or marker-end (only first/last subpath renders)."""
+    tag = el.tag.split("}")[-1].lower()
+    if tag in SVG_NON_RENDERED_TAGS:
+        return
+    style_map = _parse_style_dict(el.attrib.get("style", ""))
+
+    def _effective_marker(prop: str, inherited: bool) -> bool:
+        val = (style_map.get(prop) or el.attrib.get(prop) or "").strip().lower()
+        if not val or val == "inherit":
+            return inherited
+        return val != "none"
+
+    has_start = _effective_marker("marker-start", inherited_start)
+    has_end = _effective_marker("marker-end", inherited_end)
+
+    if tag == "path" and (has_start or has_end):
+        d = el.attrib.get("d", "")
+        if len(re.findall(r"[Mm]", d)) > 1:
+            which = "/".join(
+                name
+                for name, active in (("marker-start", has_start), ("marker-end", has_end))
+                if active
+            )
+            out.append(
+                f"SVG #{idx}: multi-subpath <path> uses {which} ({d[:60]!r}); "
+                "split each arrow into its own <path> or <line> so every vector gets a marker."
+            )
+
+    for child in el:
+        _collect_svg_multi_subpath_marker_warnings(child, idx, has_start, has_end, out)
 
 
 def _collect_svg_rtl_ltr_warnings(el: ET.Element, idx: int, inherited_dir: str, in_text: bool, out: list[str]) -> None:
     """Warn on visible Persian/Arabic SVG text runs whose effective inherited direction is 'ltr'."""
     tag = el.tag.split("}")[-1].lower()
-    if tag in SVG_SKIP_RTL_TAGS:
+    if tag in SVG_NON_RENDERED_TAGS:
         return
     style_map = _parse_style_dict(el.attrib.get("style", ""))
     display = (style_map.get("display") or el.attrib.get("display") or "").strip().lower()
@@ -548,6 +644,157 @@ class SvgExtractor(HTMLParser):
             self._svg_start = None
 
 
+def _collect_svg_ids_and_refs(root: ET.Element) -> tuple[set[str], list[str]]:
+    """Return (local_ids, ordered_unique_referenced_ids) for one parsed SVG element tree."""
+    local_ids: set[str] = set()
+    ref_ids: list[str] = []
+    seen_refs: set[str] = set()
+
+    def _add_ref(ref_id: str) -> None:
+        cleaned = ref_id.strip()
+        if cleaned and cleaned not in seen_refs:
+            seen_refs.add(cleaned)
+            ref_ids.append(cleaned)
+
+    for el in root.iter():
+        el_id = el.attrib.get("id", "").strip()
+        if el_id:
+            local_ids.add(el_id)
+        tag = el.tag.split("}")[-1].lower()
+        for prop in SVG_URL_REF_ATTRS:
+            val = el.attrib.get(prop, "")
+            if val:
+                for m in SVG_URL_REF_RE.finditer(val):
+                    _add_ref(m.group(1))
+        style_val = el.attrib.get("style", "")
+        if style_val:
+            for m in SVG_URL_REF_RE.finditer(style_val):
+                _add_ref(m.group(1))
+        if tag == "style":
+            css_text = CSS_COMMENT_RE.sub(" ", "".join(el.itertext()))
+            for m in SVG_URL_REF_RE.finditer(css_text):
+                _add_ref(m.group(1))
+        if tag in SVG_HREF_REF_TAGS:
+            for k, v in el.attrib.items():
+                attr_local = k.split("}")[-1].lower()
+                if attr_local == "href" and v and v.strip().startswith("#"):
+                    _add_ref(v.strip()[1:])
+
+    return local_ids, ref_ids
+
+
+class ExecutableScriptExtractor(HTMLParser):
+    """Extract inline executable <script> blocks (outside <template> and <svg>)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=False)
+        self.classic_scripts: list[tuple[int, str]] = []
+        self.module_scripts: list[tuple[int, str]] = []
+        self._template_depth = 0
+        self._svg_depth = 0
+        self._capture_kind: str | None = None
+        self._capture_line = 0
+        self._buf: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        if self._capture_kind is not None:
+            return
+        if tag_l == "template":
+            self._template_depth += 1
+            return
+        if tag_l == "svg":
+            self._svg_depth += 1
+            return
+        if self._template_depth > 0 or self._svg_depth > 0:
+            return
+        if tag_l == "script":
+            attr_map = {k.lower(): (v or "") for k, v in attrs}
+            if attr_map.get("src", "").strip():
+                return
+            raw_type = attr_map.get("type", "")
+            mime = raw_type.split(";", 1)[0].strip().lower()
+            if mime in EXECUTABLE_SCRIPT_TYPES:
+                self._capture_kind = "module" if mime == "module" else "classic"
+                self._capture_line = self.getpos()[0]
+                self._buf = []
+
+    def handle_data(self, data: str) -> None:
+        if self._capture_kind is not None:
+            self._buf.append(data)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if self._capture_kind is not None:
+            if tag_l == "script":
+                code = "".join(self._buf)
+                if code.strip():
+                    target = self.module_scripts if self._capture_kind == "module" else self.classic_scripts
+                    target.append((self._capture_line, code))
+                self._capture_kind = None
+                self._buf = []
+            return
+        if tag_l == "template" and self._template_depth > 0:
+            self._template_depth -= 1
+        elif tag_l == "svg" and self._svg_depth > 0:
+            self._svg_depth -= 1
+
+
+class QuizWiringScanner(HTMLParser):
+    """Inspect Self-Quiz Recall Tracker controls inside <main> (skipping script/style/template)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.has_mark_quiz = False
+        self.has_review_action = False
+        self.has_quiz_score = False
+        self.has_needs_review_filter = False
+        self._in_raw_tag: str | None = None
+        self._template_depth = 0
+
+    def _visit_tag(self, attrs: list[tuple[str, str | None]]) -> None:
+        for k, v in attrs:
+            kl = k.lower()
+            val = v or ""
+            if kl == "id" and val.strip() == "quizScore":
+                self.has_quiz_score = True
+            elif kl == "data-qfilter" and val.strip() == "needs-review":
+                self.has_needs_review_filter = True
+            elif kl == "onclick":
+                if MARK_QUIZ_CALL_RE.search(val):
+                    self.has_mark_quiz = True
+                if MARK_QUIZ_REVIEW_RE.search(val):
+                    self.has_review_action = True
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag_l = tag.lower()
+        if self._in_raw_tag is not None:
+            return
+        if tag_l in ("script", "style"):
+            self._in_raw_tag = tag_l
+            return
+        if tag_l == "template":
+            self._template_depth += 1
+            return
+        if self._template_depth > 0:
+            return
+        self._visit_tag(attrs)
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if self._in_raw_tag is not None or self._template_depth > 0:
+            return
+        self._visit_tag(attrs)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag_l = tag.lower()
+        if self._in_raw_tag is not None:
+            if tag_l == self._in_raw_tag:
+                self._in_raw_tag = None
+            return
+        if tag_l == "template" and self._template_depth > 0:
+            self._template_depth -= 1
+
+
 def verify_svgs(body: str) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -555,6 +802,10 @@ def verify_svgs(body: str) -> tuple[list[str], list[str]]:
     extractor.feed(body)
     extractor.close()
     svgs = extractor.svgs
+    parsed_svgs: list[tuple[int, ET.Element, set[str], list[str]]] = []
+    id_to_svgs: dict[str, list[int]] = {}
+    all_svg_refs: set[str] = set()
+
     for idx, raw in enumerate(svgs, 1):
         sanitized = _normalize_svg_html_entities(raw)
         try:
@@ -580,6 +831,12 @@ def verify_svgs(body: str) -> tuple[list[str], list[str]]:
         if nested_vb_bad:
             continue
 
+        local_ids, ref_ids = _collect_svg_ids_and_refs(root)
+        parsed_svgs.append((idx, root, local_ids, ref_ids))
+        for local_id in local_ids:
+            id_to_svgs.setdefault(local_id, []).append(idx)
+        all_svg_refs.update(ref_ids)
+
         bad_colors: list[str] = []
         for el in root.iter():
             tag = el.tag.split("}")[-1].lower()
@@ -598,6 +855,30 @@ def verify_svgs(body: str) -> tuple[list[str], list[str]]:
             )
 
         _collect_svg_rtl_ltr_warnings(root, idx, "", False, warnings)
+        _collect_svg_multi_subpath_marker_warnings(root, idx, False, False, warnings)
+        _collect_svg_external_class_warnings(root, idx, warnings)
+
+    for idx, _root, local_ids, ref_ids in parsed_svgs:
+        for ref_id in ref_ids:
+            if ref_id in local_ids:
+                continue
+            if ref_id in id_to_svgs:
+                warnings.append(
+                    f"SVG #{idx}: references '#{ref_id}' defined outside this <svg>; "
+                    "define a unique local <defs> id inside each <svg> so live search and Obsidian extraction keep it intact."
+                )
+            else:
+                errors.append(
+                    f"SVG #{idx}: unresolved internal reference '#{ref_id}' (no matching SVG id in document)."
+                )
+
+    for def_id, owners in id_to_svgs.items():
+        if len(owners) > 1 and def_id in all_svg_refs:
+            svg_list = ", ".join(f"#{n}" for n in owners)
+            warnings.append(
+                f"Duplicate referenced SVG id {def_id!r} defined across SVGs {svg_list}; "
+                "use unique <defs> IDs per <svg> so hiding one SVG cannot break another."
+            )
 
     if extractor.unclosed_svgs:
         errors.append(f"SVG #{len(svgs) + 1}: malformed XML (unclosed <svg> tag).")
@@ -647,71 +928,111 @@ def verify_file(path: Path) -> VerificationReport:
             "prefer KaTeX .tex markup."
         )
 
-    # Check inline SVGs for viewBox, theme colors, and layout readability
+    # Check inline SVGs for viewBox, theme colors, internal refs, and layout readability
     svg_errors, svg_warnings = verify_svgs(body)
     errors.extend(svg_errors)
     warnings.extend(svg_warnings)
+
+    quiz_scanner = QuizWiringScanner()
+    quiz_scanner.feed(body)
+    quiz_scanner.close()
+    if quiz_scanner.has_mark_quiz and not quiz_scanner.has_quiz_score:
+        warnings.append(
+            'Self-Quiz Recall Tracker uses markQuizItem(...) without a live score counter (id="quizScore"); '
+            "add a .qa-toolbar with #quizScore (see references/html-contract.md)."
+        )
+    if quiz_scanner.has_review_action and not quiz_scanner.has_needs_review_filter:
+        warnings.append(
+            "Self-Quiz Recall Tracker marks items for 'review' without a filter control "
+            '(data-qfilter="needs-review"); add a Needs Review filter button to .qa-toolbar.'
+        )
 
     extractor = MathExtractor()
     extractor.feed(body)
     extractor.close()
     errors.extend(extractor.nested_tag_errors)
 
+    katex_payload: list[str] = []
     if not extractor.exprs:
         warnings.append("No .tex or .tex-block math expressions found (skipping KaTeX check).")
-        return VerificationReport(errors=tuple(errors), warnings=tuple(warnings))
+    else:
+        # 5. Strict ASCII/LaTeX-only check inside KaTeX
+        has_exp = False
+        for kind, expr in extractor.exprs:
+            if "\\exp" in expr:
+                has_exp = True
+            if RTL_RE.search(expr):
+                errors.append(f"RTL/Persian characters inside KaTeX {kind} expression: {expr[:80]!r}")
+                continue
+            katex_payload.append(("\\displaystyle " + expr) if kind == "block" else expr)
 
-    # 5. Strict ASCII/LaTeX-only check inside KaTeX
-    has_exp = False
-    katex_payload: list[str] = []
-    for kind, expr in extractor.exprs:
-        if "\\exp" in expr:
-            has_exp = True
-        if RTL_RE.search(expr):
-            errors.append(f"RTL/Persian characters inside KaTeX {kind} expression: {expr[:80]!r}")
-            continue
-        katex_payload.append(("\\displaystyle " + expr) if kind == "block" else expr)
+        # 6. \exp equivalence note check (Advisory Lint)
+        if has_exp and not _has_nearby_exp_note(body):
+            warnings.append("Used \\exp in math without a clarifying note stating that exp(u) = e^u.")
 
-    # 6. \exp equivalence note check (Advisory Lint)
-    if has_exp and not _has_nearby_exp_note(body):
-        warnings.append("Used \\exp in math without a clarifying note stating that exp(u) = e^u.")
+    # 7. Extract executable <script> blocks for JS syntax validation (runs even on math-free docs)
+    script_extractor = ExecutableScriptExtractor()
+    script_extractor.feed(text)
+    script_extractor.close()
 
-    # 7. Node.js KaTeX parse validation (syntax errors block; strict notices warn)
-    if katex_payload:
+    # 8. Single Node.js pass: KaTeX parse validation + classic <script> syntax check
+    if katex_payload or script_extractor.classic_scripts:
+        payload_obj = {
+            "exprs": katex_payload,
+            "scripts": [
+                {"index": idx, "line": line, "code": code}
+                for idx, (line, code) in enumerate(script_extractor.classic_scripts, 1)
+            ],
+        }
         with tempfile.NamedTemporaryFile("w", suffix=".json", encoding="utf-8", delete=False) as tf:
-            json.dump(katex_payload, tf, ensure_ascii=False)
+            json.dump(payload_obj, tf, ensure_ascii=False)
             payload_path = Path(tf.name)
 
         node_script = (
             f"const fs = require('fs');\n"
-            f"const katex = require({str(KATEX_JS)!r});\n"
-            f"const exprs = JSON.parse(fs.readFileSync({str(payload_path)!r}, 'utf8'));\n"
+            f"const vm = require('vm');\n"
+            f"const payload = JSON.parse(fs.readFileSync({str(payload_path)!r}, 'utf8'));\n"
             f"const fails = [];\n"
             f"const warns = [];\n"
-            f"exprs.forEach((tex, i) => {{\n"
-            f"  const notices = [];\n"
+            f"const scriptFails = [];\n"
+            f"if (payload.exprs.length) {{\n"
+            f"  const katex = require({str(KATEX_JS)!r});\n"
+            f"  payload.exprs.forEach((tex, i) => {{\n"
+            f"    const notices = [];\n"
+            f"    try {{\n"
+            f"      katex.renderToString(tex, {{\n"
+            f"        displayMode: false,\n"
+            f"        throwOnError: true,\n"
+            f"        strict: (code, msg) => {{ notices.push({{ code, msg }}); return 'ignore'; }},\n"
+            f"      }});\n"
+            f"      if (notices.length) {{ warns.push({{ index: i, tex, notices }}); }}\n"
+            f"    }} catch (e) {{\n"
+            f"      fails.push({{ index: i, tex, err: String(e.message || e) }});\n"
+            f"    }}\n"
+            f"  }});\n"
+            f"}}\n"
+            f"payload.scripts.forEach((s) => {{\n"
             f"  try {{\n"
-            f"    katex.renderToString(tex, {{\n"
-            f"      displayMode: false,\n"
-            f"      throwOnError: true,\n"
-            f"      strict: (code, msg) => {{ notices.push({{ code, msg }}); return 'ignore'; }},\n"
-            f"    }});\n"
-            f"    if (notices.length) {{ warns.push({{ index: i, tex, notices }}); }}\n"
+            f"    new vm.Script(s.code, {{ filename: 'inline-script-' + s.index + '.js' }});\n"
             f"  }} catch (e) {{\n"
-            f"    fails.push({{ index: i, tex, err: String(e.message || e) }});\n"
+            f"    scriptFails.push({{ index: s.index, line: s.line, err: String(e.message || e) }});\n"
             f"  }}\n"
             f"}});\n"
-            f"console.log(JSON.stringify({{ fails, warns }}));\n"
+            f"console.log(JSON.stringify({{ fails, warns, scriptFails }}));\n"
         )
         try:
             res = subprocess.run(["node", "-e", node_script], capture_output=True, text=True)
             if res.returncode != 0:
-                errors.append(f"KaTeX validation subprocess failed:\n{res.stdout}\n{res.stderr}".strip())
+                errors.append(f"KaTeX/JS validation subprocess failed:\n{res.stdout}\n{res.stderr}".strip())
             else:
                 result = json.loads(res.stdout)
                 if result["fails"]:
                     errors.append(
                         f"KaTeX parse failures:\n{json.dumps(result['fails'], indent=2, ensure_ascii=False)}"
+                    )
+                for sf in result["scriptFails"]:
+                    errors.append(
+                        f"JavaScript syntax error in <script> #{sf['index']} (line {sf['line']}): {sf['err']}"
                     )
                 for item in result["warns"]:
                     notices = item["notices"]
@@ -723,6 +1044,20 @@ def verify_file(path: Path) -> VerificationReport:
                     )
         finally:
             payload_path.unlink(missing_ok=True)
+
+    # 9. Validate <script type="module"> blocks only when present
+    for idx, (line, code) in enumerate(script_extractor.module_scripts, 1):
+        res_mod = subprocess.run(
+            ["node", "--input-type=module", "--check"],
+            input=code,
+            capture_output=True,
+            text=True,
+        )
+        if res_mod.returncode != 0:
+            err_line = (res_mod.stderr.strip().splitlines() or ["SyntaxError"])[-1]
+            errors.append(
+                f"JavaScript syntax error in <script type=\"module\"> #{idx} (line {line}): {err_line}"
+            )
 
     return VerificationReport(errors=tuple(errors), warnings=tuple(warnings))
 

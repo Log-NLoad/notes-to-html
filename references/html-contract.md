@@ -16,8 +16,9 @@ Every document must satisfy these invariants:
 1. **100% Offline Self-Containment:** Never auto-load external network resources (`<script src="http...">`, `<link rel="stylesheet" href="http...">`, `<img src="http...">`, `<iframe src="http...">`, `<source srcset="http...">`, CSS `@import`, or CSS `url(https://...)`). Clickable `<a href="https://...">` links, `<link rel="canonical"|"license">`, inline `data:` URIs, and URLs inside `<script>` string literals are allowed.
 2. **Valid KaTeX Syntax for All Math Present:** Wrap equations and mathematical expressions in `<span class="tex">...</span>` (inline) or `<div class="formula-block tex-block">...</div>` (display). All KaTeX expressions must parse cleanly under `throwOnError: true`. For math-free conceptual or humanities **Lecture Notes**, do not invent fake equations—`verify_html.py` emits only an advisory notice.
 3. **Strict RTL/LTR Separation in Math:** Keep `.tex` and `.tex-block` strictly ASCII/LaTeX-only (`direction: ltr`). Place Persian/Arabic prose outside math containers, and always escape `<` and `>` inside math spans as `&lt;` and `&gt;` (e.g., `<span class="tex">P(Z &lt; 1.65) = 0.9505</span>`).
-4. **Valid Inline SVG XML & `viewBox`:** Every inline `<svg>` must be well-formed XML and declare a finite, positive `viewBox="x y width height"` (no units like `px`; width and height must be `> 0`). Any nested `<svg>` that declares a `viewBox` must also use valid finite positive values.
+4. **Valid Inline SVG XML, `viewBox` & Internal Refs:** Every inline `<svg>` must be well-formed XML, declare a finite, positive `viewBox="x y width height"` (no units like `px`; width and height must be `> 0`), and resolve every `url(#id)` / `<use href="#id">` reference to a defined `id` in the document. Any nested `<svg>` that declares a `viewBox` must also use valid finite positive values.
 5. **Zero Stray Control Characters:** No stray ASCII control characters (code `< 32` other than `\n`, `\r`, `\t`), such as `\x0c` from unescaped `\frac` in string literals.
+6. **Valid Executable `<script>` JavaScript Syntax:** Every inline executable `<script>` block (classic JS or `type="module"`) must parse cleanly in Node.js, including on math-free documents. Non-executable data blocks (`type="application/json"`) are skipped.
 
 ---
 
@@ -41,6 +42,7 @@ Use these patterns by default for clean, readable, mobile-first notes. Deviating
     Z_1 = \dfrac{X_1 - \mu_1}{\sigma_1} = \dfrac{13 - 12}{2} = 0.5
   </div>
   ```
+  Standalone `<div class="tex-block">` inside custom Tier 3 containers (without `.formula-block`'s dark card background) also receives LTR isolation, centering, line height, and `.math-seg` spacing automatically from the **Study Shell**.
 - **Avoid raw Unicode math hacks in prose:** Prefer `<span class="tex">10^{-19}</span>` over `10⁻¹⁹` or `½` in body prose (code, `<pre>`, `<script>`, `<style>`, and `<svg>` labels are ignored).
 - **Persian sentence endings:** End Persian sentences on a Persian word or verb (`... برابر <span class="tex">0.5</span> است.`) rather than a bare `.tex` + period, or move the equation into `.formula-block`.
 - **Legible fractions & nested exponents:** Prefer `\dfrac` over `\frac`, and `\exp\!\left(...\right)` instead of nested fractions inside `e^{...}`. When `\exp` is used, include a nearby clarifying note explaining that $\exp(u) = e^u$ (natural prose or `.exp-note`):
@@ -83,7 +85,12 @@ Use these patterns by default for clean, readable, mobile-first notes. Deviating
 
 ### 4. Diagrams & Theme CSS Tokens
 
-- **Container & responsiveness:** Wrap inline `<svg viewBox="...">` in `<div class="diagram-box">` (`.circuit-box` is supported as a legacy alias). Any `<svg>` inside `<main>` is responsive by default (`max-width: 100%; height: auto;`) and inherits `currentColor` for text fills.
+- **Complete visual coverage & normalized sizing:** Recreate every class diagram, geometric figure, circuit, graph, or board sketch from the **Source Material** as an inline `<svg viewBox="...">` wrapped in `<div class="diagram-box">` (`.circuit-box` is supported as a legacy alias). Author diagrams on a standardized `viewBox` width of **`500–640`** with tight vertical height matching content and readable **`13–17px`** labels; `.diagram-box svg` caps HTML display width at `580px`, and `build_obsidian_md.py` normalizes extracted standalone SVGs proportionally into a `520–680px` width band. Any `<svg>` inside `<main>` is responsive (`max-width: 100%; height: auto;`) and inherits `currentColor` for text fills.
+- **Self-contained SVGs (HTML search & Obsidian extraction safe):**
+  - Style SVG elements with SVG presentation attributes or a local `<style>` *inside* that `<svg>`—using external page CSS classes inside `<svg>` triggers an advisory warning and breaks standalone Obsidian SVG extraction.
+  - Define every `<marker>`, gradient, clip-path, or `<symbol>` locally inside each `<svg>`'s own `<defs>` with a **unique** `id` per `<svg>`. Cross-SVG `url(#id)` references and duplicate referenced IDs across SVGs trigger advisory warnings (hiding one SVG via live search breaks the other).
+  - Put each arrowed vector on its own `<line>` or `<path>`—a multi-subpath `<path d="M... M...">` with `marker-start`/`marker-end` renders the marker only on the first/last subpath and triggers an advisory warning.
+- **Visual craft cues:** Offset text labels clear of lines and arrowheads, scale vector arrow lengths monotonically with relative magnitudes, and distinguish opposing polarities or categories visually (e.g., `var(--danger)`/`var(--danger-soft)` vs. `var(--primary)`/`var(--primary-soft)` with explicit signs).
 - **Theme CSS variables (canonical palette):** Defined on `:root` and switched under `@media not print { html[data-theme="dark"] }` so printing stays on clean light surfaces:
   - Surfaces & borders: `--bg`, `--surface`, `--surface-2`, `--border`, `--diagram-bg`, `--diagram-border`, `--formula-bg`, `--formula-fg`, `--ans-bg`, `--stripe`
   - Text & accents: `--text`, `--heading`, `--muted`, `--primary`, `--primary-soft`, `--accent`, `--accent-soft`, `--warn`, `--warn-soft`, `--danger`, `--danger-soft`, `--purple`, `--purple-soft`
@@ -91,6 +98,8 @@ Use these patterns by default for clean, readable, mobile-first notes. Deviating
 - **SVG text direction:** Set explicit `text-anchor` and use `direction="rtl"` (or omit `direction` on RTL pages) for Persian `<text>` labels, and `direction="ltr"` for math-only labels or `<tspan>` runs. Using `direction="ltr"` on visible Persian SVG text triggers an advisory warning.
 
 ### 5. Practice, Collapsible Solutions & Self-Quiz Recall Tracker
+
+Whenever `markQuizItem(...)` is used on `.qa-item` or `.flashcard` elements, pair it with `<span id="quizScore">` and a `data-qfilter="needs-review"` button inside `.qa-toolbar` (omitting either triggers an advisory warning).
 
 - **Toolbar (`#tab-qa`):**
   ```html

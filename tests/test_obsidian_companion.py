@@ -297,6 +297,71 @@ class BuildObsidianMarkdownSeamTests(unittest.TestCase):
             # The "new" sibling SVG is still intact
             self.assertTrue(new_svg.is_file())
 
+    def test_normalizes_extracted_svg_dimensions_and_resolves_all_study_shell_tokens(self) -> None:
+        fragment = """
+<div class="diagram-box">
+  <svg viewBox="0 0 320 150">
+    <defs>
+      <marker id="arr-test" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+        <path d="M0 0 L10 5 L0 10 Z" fill="var(--primary)"/>
+      </marker>
+    </defs>
+    <circle cx="80" cy="75" r="14" fill="var(--danger-soft)" stroke="var(--danger)"/>
+    <circle cx="240" cy="75" r="14" fill="var(--primary-soft)" stroke="var(--primary)"/>
+    <text x="160" y="30" fill="var(--heading)">Title</text>
+    <line x1="94" y1="75" x2="226" y2="75" stroke="var(--warn)" marker-end="url(#arr-test)"/>
+  </svg>
+</div>
+<div class="diagram-box">
+  <svg viewBox="0 0 1200 600">
+    <rect x="20" y="20" width="1160" height="560" fill="var(--surface-2)" stroke="var(--accent)"/>
+  </svg>
+</div>
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            vault = base / "Vault"
+            (vault / ".obsidian").mkdir(parents=True)
+            frag = base / "frag.html"
+            frag.write_text(fragment, encoding="utf-8")
+            html_out = base / "notes.html"
+            html_out.write_text("<html></html>", encoding="utf-8")
+
+            res = json.loads(
+                self._run_build_md(
+                    "--input", str(frag),
+                    "--vault", str(vault),
+                    "--course", "Physics",
+                    "--title", "S01 - Sizing",
+                    "--mode", "notes",
+                    "--html-path", str(html_out),
+                ).stdout
+            )
+            small_svg = Path(res["extracted_svgs"][0]).read_text(encoding="utf-8")
+            wide_svg = Path(res["extracted_svgs"][1]).read_text(encoding="utf-8")
+
+            # Standalone SVG XML must preserve camelCase attributes (HTMLParser lowercases them)
+            self.assertIn('viewBox="0 0 320 150"', small_svg)
+            self.assertIn('refX="8"', small_svg)
+            self.assertIn('refY="5"', small_svg)
+            self.assertIn('markerWidth="6"', small_svg)
+            self.assertIn('markerHeight="6"', small_svg)
+            # Small 320x150 viewBox scaled up proportionally to 560x262 (round-half-to-even of 262.5)
+            self.assertIn('width="560"', small_svg)
+            self.assertIn('height="262"', small_svg)
+            # Soft fills & heading resolved to true light tokens, not #1e293b fallback
+            self.assertIn('fill="#fee2e2"', small_svg)
+            self.assertIn('fill="#dbeafe"', small_svg)
+            self.assertIn('fill="#0f172a"', small_svg)
+            self.assertIn('stroke="#b45309"', small_svg)
+            self.assertNotIn("var(--", small_svg)
+
+            # Oversized 1200x600 viewBox capped proportionally to 680x340
+            self.assertIn('viewBox="0 0 1200 600"', wide_svg)
+            self.assertIn('width="680"', wide_svg)
+            self.assertIn('height="340"', wide_svg)
+            self.assertIn('fill="#f0f4fa"', wide_svg)
+
 
 class VerifyObsidianMarkdownSeamTests(unittest.TestCase):
     """Seam 3: verify_obsidian_md.py CLI two-tier blocking/advisory verification gate."""

@@ -23,40 +23,123 @@ from obsidian_vault import (  # noqa: E402
     slugify_stem,
 )
 
-# Default light/dark palette for resolving Study Shell CSS variables in extracted SVGs.
+# Canonical Study Shell light tokens (matching assets/study-shell.css) plus legacy aliases.
 _LIGHT_VARS: dict[str, str] = {
+    "--bg": "#f6f8fb",
+    "--surface": "#ffffff",
+    "--surface-2": "#f0f4fa",
     "--text": "#1e293b",
+    "--heading": "#0f172a",
+    "--muted": "#64748b",
+    "--primary": "#1d4ed8",
+    "--primary-soft": "#dbeafe",
+    "--accent": "#0f766e",
+    "--accent-soft": "#ccfbf1",
+    "--warn": "#b45309",
+    "--warn-soft": "#fef3c7",
+    "--danger": "#b91c1c",
+    "--danger-soft": "#fee2e2",
+    "--purple": "#6d28d9",
+    "--purple-soft": "#ede9fe",
+    "--border": "#e2e8f0",
+    "--diagram-bg": "#ffffff",
+    "--diagram-border": "#cbd5e1",
+    "--formula-bg": "#0f172a",
+    "--formula-fg": "#f8fafc",
+    "--ans-bg": "#f8fafc",
+    "--stripe": "#fafcff",
+    # Legacy aliases
     "--text-primary": "#0f172a",
     "--text-secondary": "#475569",
-    "--muted": "#64748b",
-    "--bg": "#ffffff",
-    "--surface": "#f8fafc",
     "--card-bg": "#f8fafc",
-    "--border": "#cbd5e1",
-    "--accent": "#2563eb",
     "--accent-light": "#dbeafe",
-    "--primary": "#2563eb",
     "--secondary": "#7c3aed",
     "--success": "#059669",
     "--warning": "#d97706",
-    "--danger": "#dc2626",
 }
 
 _DARK_THEME_CSS = """
 @media (prefers-color-scheme: dark) {
-  svg { color: #e2e8f0; }
-  [stroke="#1e293b"], [stroke="#0f172a"], [stroke="#111827"], [stroke="#000"], [stroke="#000000"], [stroke="black"] { stroke: #e2e8f0 !important; }
-  [fill="#1e293b"], [fill="#0f172a"], [fill="#111827"], [fill="#000"], [fill="#000000"], [fill="black"] { fill: #e2e8f0 !important; }
-  [stroke="#475569"], [stroke="#64748b"] { stroke: #94a3b8 !important; }
-  [fill="#475569"], [fill="#64748b"] { fill: #94a3b8 !important; }
-  [stroke="#2563eb"] { stroke: #60a5fa !important; }
-  [fill="#2563eb"] { fill: #60a5fa !important; }
-  [stroke="#dc2626"] { stroke: #f87171 !important; }
-  [fill="#dc2626"] { fill: #f87171 !important; }
-  [stroke="#059669"] { stroke: #34d399 !important; }
-  [fill="#059669"] { fill: #34d399 !important; }
+  svg { color: #d4dce8; }
+  [stroke="#1e293b"], [stroke="#111827"], [stroke="#000"], [stroke="#000000"], [stroke="black"] { stroke: #d4dce8 !important; }
+  [fill="#1e293b"], [fill="#111827"], [fill="#000"], [fill="#000000"], [fill="black"] { fill: #d4dce8 !important; }
+  [stroke="#0f172a"] { stroke: #e8eef6 !important; }
+  [fill="#0f172a"] { fill: #e8eef6 !important; }
+  [stroke="#475569"], [stroke="#64748b"] { stroke: #8d9cb3 !important; }
+  [fill="#475569"], [fill="#64748b"] { fill: #8d9cb3 !important; }
+  [stroke="#e2e8f0"], [stroke="#cbd5e1"] { stroke: #283347 !important; }
+  [fill="#ffffff"], [fill="#f8fafc"], [fill="#f6f8fb"] { fill: #131924 !important; }
+  [fill="#fafcff"] { fill: #1c2331 !important; }
+  [fill="#f0f4fa"] { fill: #202838 !important; }
+  [stroke="#1d4ed8"], [stroke="#2563eb"] { stroke: #75aef9 !important; }
+  [fill="#1d4ed8"], [fill="#2563eb"] { fill: #75aef9 !important; }
+  [fill="#dbeafe"] { fill: rgba(117, 174, 249, 0.14) !important; }
+  [stroke="#0f766e"], [stroke="#059669"] { stroke: #49cdb8 !important; }
+  [fill="#0f766e"], [fill="#059669"] { fill: #49cdb8 !important; }
+  [fill="#ccfbf1"] { fill: rgba(73, 205, 184, 0.13) !important; }
+  [stroke="#b45309"], [stroke="#d97706"] { stroke: #eab458 !important; }
+  [fill="#b45309"], [fill="#d97706"] { fill: #eab458 !important; }
+  [fill="#fef3c7"] { fill: rgba(234, 180, 88, 0.13) !important; }
+  [stroke="#b91c1c"], [stroke="#dc2626"] { stroke: #f0857d !important; }
+  [fill="#b91c1c"], [fill="#dc2626"] { fill: #f0857d !important; }
+  [fill="#fee2e2"] { fill: rgba(240, 133, 125, 0.13) !important; }
+  [stroke="#6d28d9"], [stroke="#7c3aed"] { stroke: #b59ff8 !important; }
+  [fill="#6d28d9"], [fill="#7c3aed"] { fill: #b59ff8 !important; }
+  [fill="#ede9fe"] { fill: rgba(181, 159, 248, 0.14) !important; }
 }
 """.strip()
+
+# HTMLParser lowercases tag and attribute names; standalone SVG XML requires exact camelCase.
+_SVG_CAMEL_TAGS: dict[str, str] = {
+    "lineargradient": "linearGradient",
+    "radialgradient": "radialGradient",
+    "clippath": "clipPath",
+    "textpath": "textPath",
+    "foreignobject": "foreignObject",
+    "fegaussianblur": "feGaussianBlur",
+    "feoffset": "feOffset",
+    "feblend": "feBlend",
+    "fecolormatrix": "feColorMatrix",
+    "fecomposite": "feComposite",
+    "fedropshadow": "feDropShadow",
+    "feflood": "feFlood",
+    "femerge": "feMerge",
+    "femergenode": "feMergeNode",
+}
+_SVG_CAMEL_ATTRS: dict[str, str] = {
+    "viewbox": "viewBox",
+    "preserveaspectratio": "preserveAspectRatio",
+    "markerwidth": "markerWidth",
+    "markerheight": "markerHeight",
+    "markerunits": "markerUnits",
+    "refx": "refX",
+    "refy": "refY",
+    "gradientunits": "gradientUnits",
+    "gradienttransform": "gradientTransform",
+    "spreadmethod": "spreadMethod",
+    "patternunits": "patternUnits",
+    "patterncontentunits": "patternContentUnits",
+    "patterntransform": "patternTransform",
+    "clippathunits": "clipPathUnits",
+    "maskunits": "maskUnits",
+    "maskcontentunits": "maskContentUnits",
+    "filterunits": "filterUnits",
+    "primitiveunits": "primitiveUnits",
+    "textlength": "textLength",
+    "lengthadjust": "lengthAdjust",
+    "startoffset": "startOffset",
+    "stddeviation": "stdDeviation",
+    "basefrequency": "baseFrequency",
+    "numoctaves": "numOctaves",
+    "pathlength": "pathLength",
+}
+
+_SVG_VIEWBOX_ATTR_RE = re.compile(r'\bviewBox="([^"]+)"', re.I)
+_SVG_NUM_RE = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?")
+_SVG_MIN_TARGET_W = 520.0
+_SVG_DEFAULT_UPSCALE_W = 560.0
+_SVG_MAX_TARGET_W = 680.0
+_SVG_MAX_TARGET_H = 680.0
 
 _VAR_RE = re.compile(r"var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,\s*([^)]+?)\s*)?\)")
 _INLINE_MATH_RE = re.compile(r"\\\((.+?)\\\)", re.DOTALL)
@@ -73,8 +156,37 @@ def _yaml_quote(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _normalize_svg_dimensions(svg_open_tag: str) -> str:
+    """Set proportional root width/height from viewBox into a readable [520, 680]px Obsidian band."""
+    vb_match = _SVG_VIEWBOX_ATTR_RE.search(svg_open_tag)
+    if not vb_match:
+        return svg_open_tag
+    nums = [float(n) for n in _SVG_NUM_RE.findall(vb_match.group(1))]
+    if len(nums) != 4 or nums[2] <= 0 or nums[3] <= 0:
+        return svg_open_tag
+    vb_w, vb_h = nums[2], nums[3]
+    if vb_w < _SVG_MIN_TARGET_W:
+        scale = min(_SVG_DEFAULT_UPSCALE_W / vb_w, _SVG_MAX_TARGET_H / vb_h)
+    elif vb_w > _SVG_MAX_TARGET_W:
+        scale = _SVG_MAX_TARGET_W / vb_w
+    else:
+        scale = 1.0
+    if vb_h * scale > _SVG_MAX_TARGET_H:
+        scale = _SVG_MAX_TARGET_H / vb_h
+    target_w = max(1, round(vb_w * scale))
+    target_h = max(1, round(vb_h * scale))
+
+    cleaned = re.sub(r'\s+(?:width|height)="[^"]*"', "", svg_open_tag, flags=re.I)
+    return re.sub(
+        r"(\s*/?>)$",
+        f' width="{target_w}" height="{target_h}"\\1',
+        cleaned,
+        count=1,
+    )
+
+
 def _normalize_svg(raw_svg: str) -> str:
-    """Resolve CSS var(--...) tokens and inject @media (prefers-color-scheme: dark) styles."""
+    """Resolve CSS var(--...) tokens, normalize standalone dimensions, and inject dark-mode styles."""
 
     def _replace_var(match: re.Match[str]) -> str:
         var_name = match.group(1)
@@ -94,6 +206,15 @@ def _normalize_svg(raw_svg: str) -> str:
             count=1,
             flags=re.IGNORECASE,
         )
+
+    # Normalize root <svg> width/height proportionally from viewBox for crisp Obsidian rendering
+    resolved = re.sub(
+        r"<svg\b[^>]*>",
+        lambda m: _normalize_svg_dimensions(m.group(0)),
+        resolved,
+        count=1,
+        flags=re.IGNORECASE,
+    )
 
     if "@media (prefers-color-scheme: dark)" not in resolved:
         style_block = f"\n  <style>\n{_DARK_THEME_CSS}\n  </style>"
@@ -171,15 +292,17 @@ class _FragmentToObsidianParser(HTMLParser):
         return {c.strip() for c in attrs_map.get("class", "").split() if c.strip()}
 
     def _render_raw_tag(self, tag: str, attrs: list[tuple[str, str | None]], self_closing: bool = False) -> str:
+        canonical_tag = _SVG_CAMEL_TAGS.get(tag.lower(), tag)
         attr_parts: list[str] = []
         for k, v in attrs:
+            canonical_k = _SVG_CAMEL_ATTRS.get(k.lower(), k)
             if v is None:
-                attr_parts.append(k)
+                attr_parts.append(canonical_k)
             else:
-                attr_parts.append(f'{k}="{html.escape(v, quote=True)}"')
+                attr_parts.append(f'{canonical_k}="{html.escape(v, quote=True)}"')
         attr_str = (" " + " ".join(attr_parts)) if attr_parts else ""
         slash = "/" if self_closing else ""
-        return f"<{tag}{attr_str}{slash}>"
+        return f"<{canonical_tag}{attr_str}{slash}>"
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag_l = tag.lower()
@@ -348,7 +471,8 @@ class _FragmentToObsidianParser(HTMLParser):
         tag_l = tag.lower()
 
         if self._svg_depth > 0:
-            self._svg_buf.append(f"</{tag}>")
+            canonical_tag = _SVG_CAMEL_TAGS.get(tag_l, tag)
+            self._svg_buf.append(f"</{canonical_tag}>")
             self._svg_depth -= 1
             if self._svg_depth == 0:
                 fig_num = len(self.svgs) + 1

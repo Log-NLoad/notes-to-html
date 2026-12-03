@@ -373,6 +373,85 @@ class HardInvariantGateTests(SkillTestBase):
         self.assertEqual(res_nested_vb.returncode, 1)
         self.assertIn("viewBox", res_nested_vb.stderr)
 
+    def test_rejects_svg_unresolved_url_and_use_id_references(self) -> None:
+        missing_marker = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100">
+              <line x1="10" y1="50" x2="180" y2="50" stroke="var(--primary)" marker-end="url(#missing-arr)"/>
+            </svg>
+          </div>
+        </article>
+        """
+        res_marker = self.build_and_verify(missing_marker, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_marker.returncode, 1)
+        self.assertIn("#missing-arr", res_marker.stderr)
+
+        missing_use = """
+        <article class="card">
+          <div id="html-only-id">not an svg target</div>
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 200 100">
+              <style>.bad-ref { fill: url(#missing-grad); }</style>
+              <use xlink:href="#html-only-id" x="10" y="10"/>
+              <line x1="10" y1="50" x2="180" y2="50" style="marker-end: url(#missing-style-arr)"/>
+              <rect class="bad-ref" x="10" y="10" width="20" height="20"/>
+            </svg>
+          </div>
+        </article>
+        """
+        res_use = self.build_and_verify(missing_use, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_use.returncode, 1)
+        self.assertIn("#html-only-id", res_use.stderr)
+        self.assertIn("#missing-style-arr", res_use.stderr)
+        self.assertIn("#missing-grad", res_use.stderr)
+
+    def test_rejects_invalid_javascript_syntax_in_executable_scripts_including_math_free_docs(self) -> None:
+        bad_classic = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <script>const broken = (;</script>
+        </article>
+        """
+        res_classic = self.build_and_verify(bad_classic, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_classic.returncode, 1)
+        self.assertIn("JavaScript syntax error", res_classic.stderr)
+
+        bad_math_free = """
+        <article class="card">
+          <h2>History Timeline</h2>
+          <p>No math equations here.</p>
+          <script>function oops( { return 1; }</script>
+        </article>
+        """
+        res_math_free = self.build_and_verify(bad_math_free, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_math_free.returncode, 1)
+        self.assertIn("JavaScript syntax error", res_math_free.stderr)
+
+        bad_module = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <script type="module">export const x = ;</script>
+        </article>
+        """
+        res_module = self.build_and_verify(bad_module, title="T", subtitle="", lang="en", mode="notes")
+        self.assertEqual(res_module.returncode, 1)
+        self.assertIn("JavaScript syntax error", res_module.stderr)
+
+        valid_data_and_module = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <script type="application/json" id="cfg">{ "not": "js", "ok": true }</script>
+          <script type="module">const v = await Promise.resolve(42); void v;</script>
+        </article>
+        """
+        res_valid = self.build_and_verify(
+            valid_data_and_module, title="T", subtitle="", lang="en", mode="notes", strict=True
+        )
+        self.assertEqual(res_valid.returncode, 0, msg=res_valid.stderr)
+
 
 class AdvisoryLintTests(SkillTestBase):
     """Suite 2: Non-blocking Advisory Lint warnings and --strict promotion."""
@@ -496,6 +575,160 @@ class AdvisoryLintTests(SkillTestBase):
             with self.subTest(case=label):
                 fragment = f'<article class="card"><span class="tex">x = 1</span><div class="diagram-box">{svg}</div></article>'
                 self.assert_advisory_warning(fragment, 'direction="ltr"', lang="fa")
+
+    def test_warns_on_cross_svg_and_duplicate_referenced_svg_ids(self) -> None:
+        cross_svg = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100">
+              <defs><marker id="shared-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--primary)"/></marker></defs>
+              <line x1="10" y1="50" x2="180" y2="50" stroke="var(--primary)" marker-end="url(#shared-arr)"/>
+            </svg>
+          </div>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100">
+              <line x1="10" y1="50" x2="180" y2="50" stroke="var(--primary)" marker-end="url(#shared-arr)"/>
+            </svg>
+          </div>
+        </article>
+        """
+        self.assert_advisory_warning(cross_svg, "#shared-arr")
+
+        duplicate_id = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100">
+              <defs><marker id="dup-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--primary)"/></marker></defs>
+              <line x1="10" y1="50" x2="180" y2="50" stroke="var(--primary)" marker-end="url(#dup-arr)"/>
+            </svg>
+          </div>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100">
+              <defs><marker id="dup-arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--accent)"/></marker></defs>
+              <line x1="10" y1="50" x2="180" y2="50" stroke="var(--accent)" marker-end="url(#dup-arr)"/>
+            </svg>
+          </div>
+        </article>
+        """
+        self.assert_advisory_warning(duplicate_id, "dup-arr")
+
+    def test_warns_on_svg_multi_subpath_path_with_start_or_end_marker(self) -> None:
+        direct_case = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 300 150">
+              <defs><marker id="m1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--accent)"/></marker></defs>
+              <path d="M20 75 L100 20 M20 75 L140 120" stroke="var(--accent)" marker-end="url(#m1)"/>
+            </svg>
+          </div>
+        </article>
+        """
+        self.assert_advisory_warning(direct_case, "multi-subpath")
+
+        inherited_case = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 300 150">
+              <defs><marker id="m2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="var(--accent)"/></marker></defs>
+              <g style="marker-start: url(#m2)">
+                <path d="M10 10 L50 10 m10 20 l40 0" stroke="var(--accent)"/>
+              </g>
+            </svg>
+          </div>
+        </article>
+        """
+        self.assert_advisory_warning(inherited_case, "multi-subpath")
+
+        inherit_without_marker = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 300 150">
+              <path d="M10 10 L50 10 M10 40 L50 40" stroke="var(--accent)" marker-end="inherit"/>
+            </svg>
+          </div>
+        </article>
+        """
+        res_clean = self.build_and_verify(
+            inherit_without_marker, title="T", subtitle="", lang="en", mode="notes", strict=True
+        )
+        self.assertEqual(res_clean.returncode, 0, msg=res_clean.stderr)
+
+    def test_warns_on_svg_element_using_class_outside_local_svg_style(self) -> None:
+        external_cls = """
+        <style>.figure-line { fill: none; stroke: var(--muted); stroke-width: 2; }</style>
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100">
+              <path class="figure-line" d="M10 90 L190 10"/>
+            </svg>
+          </div>
+        </article>
+        """
+        self.assert_advisory_warning(external_cls, "figure-line")
+
+        local_cls = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="diagram-box">
+            <svg viewBox="0 0 200 100">
+              <style>.figure-line { fill: none; stroke: var(--muted); stroke-width: 2; }</style>
+              <path class="figure-line" d="M10 90 L190 10"/>
+            </svg>
+          </div>
+        </article>
+        """
+        res = self.build_and_verify(local_cls, title="T", subtitle="", lang="en", mode="notes", strict=True)
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+
+    def test_warns_on_half_wired_self_quiz_recall_tracker(self) -> None:
+        missing_score = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="qa-section" data-qtype="desc">
+            <div class="qa-item searchable">
+              <div class="qa-q">Q1</div>
+              <button class="toggle-ans-btn" type="button" onclick="toggleAnswer(this)">Show</button>
+              <div class="qa-a ans-hidden">
+                <p>A1</p>
+                <div class="quiz-actions">
+                  <button class="quiz-mark-btn got-it" type="button" onclick="markQuizItem(this, 'mastered')">Got it</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+        """
+        self.assert_advisory_warning(missing_score, "quizScore")
+
+        missing_review_filter = """
+        <article class="card">
+          <span class="tex">x = 1</span>
+          <div class="qa-toolbar">
+            <div class="filter-group"><button class="filter-btn active" type="button" data-qfilter="all">All</button></div>
+            <div class="filter-group"><span id="quizScore" class="quiz-score" data-label="Mastery">Mastery: 0 / 1</span></div>
+          </div>
+          <div class="qa-section" data-qtype="desc">
+            <div class="qa-item searchable">
+              <div class="qa-q">Q1</div>
+              <button class="toggle-ans-btn" type="button" onclick="toggleAnswer(this)">Show</button>
+              <div class="qa-a ans-hidden">
+                <p>A1</p>
+                <div class="quiz-actions">
+                  <button class="quiz-mark-btn got-it" type="button" onclick="markQuizItem(this, 'mastered')">Got it</button>
+                  <button class="quiz-mark-btn review" type="button" onclick="markQuizItem(this, 'review')">Review</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </article>
+        """
+        self.assert_advisory_warning(missing_review_filter, "needs-review")
 
 
 class CreativeValidRegressionTests(SkillTestBase):
@@ -769,7 +1002,10 @@ class CreativeValidRegressionTests(SkillTestBase):
         </section>
         <section id="tab-qa" class="tab-panel">
           <div class="qa-toolbar">
-            <div class="filter-group"><button class="filter-btn active" type="button" data-qfilter="all">All</button></div>
+            <div class="filter-group">
+              <button class="filter-btn active" type="button" data-qfilter="all">All</button>
+              <button class="filter-btn" type="button" data-qfilter="needs-review">Needs Review</button>
+            </div>
             <div class="filter-group"><span id="quizScore" class="quiz-score" data-label="Mastery">Mastery: 0 / 1</span></div>
           </div>
           <div class="qa-section" data-qtype="calc">
@@ -903,6 +1139,24 @@ class BundlerExtensionAndShellIntegrityTests(SkillTestBase):
         self.assertEqual(data["initial"], "light")
         self.assertEqual(data["afterDark"], "dark")
         self.assertEqual(data["afterLight"], "light")
+
+    def test_shell_provides_standalone_tex_block_and_normalized_diagram_svg_sizing(self) -> None:
+        fragment = '<div class="result"><div class="tex-block">x = 1</div></div>'
+        built = self.build_html(
+            fragment,
+            title="Shell Math & SVG",
+            subtitle="",
+            lang="fa",
+            mode="notes",
+        )
+        self.assertRegex(
+            built,
+            r"\.tex-block,\s*\.formula-block\s*\{[^}]*direction:\s*ltr;[^}]*text-align:\s*center;",
+        )
+        self.assertRegex(built, r"\.diagram-box svg,\s*\.circuit-box svg\s*\{[^}]*max-width:\s*580px;")
+        report = self.verify_report(built)
+        self.assertEqual(report.errors, ())
+        self.assertEqual(report.warnings, ())
 
     def test_bundler_hoists_styles_and_relocates_executable_scripts(self) -> None:
         fragment = """

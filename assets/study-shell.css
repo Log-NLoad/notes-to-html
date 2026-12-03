@@ -398,18 +398,22 @@ li {
   white-space: normal;
 }
 
+.tex-block,
 .formula-block {
   direction: ltr;
   unicode-bidi: isolate;
-  background: var(--formula-bg);
-  color: var(--formula-fg);
-  padding: 11px 14px;
-  border-radius: 8px;
   margin: 8px 0;
   text-align: center;
   line-height: 2.1;
   max-width: 100%;
   overflow: hidden;
+}
+
+.formula-block {
+  background: var(--formula-bg);
+  color: var(--formula-fg);
+  padding: 11px 14px;
+  border-radius: 8px;
 }
 
 .math-overflow-x {
@@ -423,6 +427,7 @@ li {
   box-shadow: inset -14px 0 12px -10px rgba(148, 163, 184, 0.45);
 }
 
+.tex-block.math-overflow-x,
 .formula-block.math-overflow-x {
   text-align: start;
 }
@@ -441,18 +446,24 @@ li {
   border-radius: 999px;
 }
 
+.tex-block .katex,
 .formula-block .katex {
-  color: var(--formula-fg);
   font-size: 1.15em;
   display: inline;
 }
 
+.formula-block .katex {
+  color: var(--formula-fg);
+}
+
+.tex-block .katex-html,
 .formula-block .katex-html {
   display: inline;
   white-space: normal;
   text-align: center;
 }
 
+.tex-block .math-seg,
 .formula-block .math-seg {
   margin: 3px 3px;
 }
@@ -761,6 +772,15 @@ details.solution > .solution-body {
 
 main svg {
   max-width: 100%;
+  height: auto;
+}
+
+.diagram-box svg,
+.circuit-box svg {
+  display: block;
+  margin: 0 auto;
+  width: 100%;
+  max-width: 580px;
   height: auto;
 }
 
