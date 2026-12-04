@@ -81,6 +81,8 @@ Use these patterns by default for clean, readable, mobile-first notes. Deviating
     </div>
   </div>
   ```
+- **Content floor:** Include every non-trivial session formula (and useful variants when relevant), numerical constants, recurring unit conversions, and brief sign/domain gotchas (e.g., quadrant check for `\arctan`); omit obvious trivial cases that add clutter without exam value.
+- **Row hygiene:** Prefer `.formula-row` with stacked `\dfrac` fractions over nested `.formula-block` boxes, preserve vector/matrix notation (e.g., `\vec{F}`), and keep `<h3>` card titles plain prose (no inline `.tex` math in headings).
 - **Responsive card-tables (`<= 640px`):** Add `class="resp-table"` on `<table>` and `data-label="Column Header"` on every `<td>` (`<td class="nowrap-cell" data-label="...">` for short row labels).
 
 ### 4. Diagrams & Theme CSS Tokens
